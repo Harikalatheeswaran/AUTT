@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autt"
+version = "0.1.0"
+description = "Interactive terminal transcription tool with Rich UI."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "rich",
+    "sounddevice",
+    "openai-whisper",
+    "pynput",
+    "openai",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+autt = "autt.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["autt"]

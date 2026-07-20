@@ -9,10 +9,13 @@ import time
 from pathlib import Path
 
 from .audio import AudioDeviceOption, AudioError, list_audio_devices, record_audio
+from .banners import get_random_banner
 from .ffmpeg_support import ensure_ffmpeg_on_path
 from .keyboard import KeyboardStopError, create_stop_listener
 from .transcriber import Transcriber, TranscriptionError
 from .ui import (
+    audio_source_menu_panel,
+    banner_panel,
     console,
     error_panel,
     render_instructions,
@@ -100,9 +103,7 @@ def countdown(seconds: int = 3) -> None:
 
 def prompt_for_audio_device(devices: list[AudioDeviceOption]) -> AudioDeviceOption:
     """Show a numbered menu of detected audio sources and return the chosen one."""
-    console.print("Select an audio source:", style="bold cyan")
-    for position, option in enumerate(devices, start=1):
-        console.print(f"  {position}. {option.display}")
+    console.print(audio_source_menu_panel(devices))
 
     while True:
         choice = console.input("Enter option number: ").strip()
@@ -144,6 +145,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     console.clear()
+    console.print(banner_panel(get_random_banner()))
 
     device_option: AudioDeviceOption | None = None
     if args.source is None:

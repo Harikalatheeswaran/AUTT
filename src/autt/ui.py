@@ -1,13 +1,36 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import TYPE_CHECKING, Optional, Sequence
 from rich import box
+from rich.align import Align
 from rich.console import Console
 from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.text import Text
 
+if TYPE_CHECKING:
+    from .audio import AudioDeviceOption
+
 console = Console()
+
+
+def banner_panel(banner_text: str) -> Panel:
+    """Wrap a random ASCII-art banner (see banners.py) in an eye-catching panel.
+
+    Panel itself has no option to center its *body* content (only its
+    title/subtitle, via title_align/subtitle_align) - centering the
+    renderable inside is what rich.align.Align is for, so we wrap the
+    banner text in one explicitly before handing it to Panel.
+    """
+    body = Align(Text(banner_text, style="bold magenta"), align="center", vertical="middle")
+    return Panel(
+        body,
+        title="[bold cyan]AUTT[/] — Audio To Text",
+        subtitle="Interactive transcription CLI",
+        border_style="bold magenta",
+        box=box.DOUBLE,
+        padding=(1, 2),
+    )
 
 
 def render_instructions(
@@ -57,6 +80,21 @@ def transcript_panel(text: str) -> Panel:
 def error_panel(message: str) -> Panel:
     body = Text(message, style="bold red")
     return Panel(body, title="Error", border_style="red")
+
+
+def audio_source_menu_panel(devices: Sequence["AudioDeviceOption"]) -> Panel:
+    """Render the numbered audio source picker as a panel instead of plain lines."""
+    body = Text()
+    for position, option in enumerate(devices, start=1):
+        body.append(f"  {position}. ", style="bold yellow")
+        body.append(f"{option.display}\n")
+    return Panel(
+        body,
+        title="Select an audio source",
+        border_style="bold cyan",
+        box=box.HEAVY,
+        padding=(1, 2),
+    )
 
 
 def transcription_progress() -> Progress:

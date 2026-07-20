@@ -43,7 +43,8 @@ Start the app and follow the interactive flow:
 uv run -m autt -- --stop-key esc --max-seconds 360 --engine offline
 ```
 
-On launch, the app shows Rich instructions and waits for Enter before starting recording.
+On launch, AUTT shows a random ASCII-art banner (see `src/autt/banners.py`), then the
+Rich instructions panel, and waits for Enter before starting recording.
 
 ### Enter-to-start
 The CLI does not record until you press Enter. This gives you time to prepare before the countdown begins.
@@ -165,6 +166,7 @@ AUTT/
 │       ├── __init__.py      # Package exports (main)
 │       ├── __main__.py      # `python -m autt` entrypoint
 │       ├── audio.py         # Device enumeration + microphone/system-audio recording (soundcard)
+│       ├── banners.py       # Random ASCII-art "AUTT" startup banners
 │       ├── ffmpeg_support.py# Auto-provisions ffmpeg from imageio-ffmpeg if not on PATH
 │       ├── keyboard.py      # pynput stop-key listener
 │       ├── main.py          # CLI entrypoint and interactive flow

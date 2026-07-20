@@ -18,6 +18,7 @@ from .ui import (
     render_instructions,
     status_panel,
     transcript_panel,
+    transcription_progress,
 )
 
 
@@ -206,11 +207,12 @@ def main() -> int:
     )
 
     try:
-        console.print(transcript_panel("Transcribing audio now..."))
-
         transcriber = Transcriber(engine=args.engine, model=args.model)
         try:
-            transcript_text = transcriber.transcribe(wav_bytes)
+            with transcription_progress() as progress:
+                task = progress.add_task("Transcribing audio now...", total=None)
+                transcript_text = transcriber.transcribe(wav_bytes)
+                progress.update(task, completed=True)
         except TranscriptionError as exc:
             console.print(error_panel(str(exc)))
             return 1

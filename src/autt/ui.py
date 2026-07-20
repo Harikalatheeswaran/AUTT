@@ -4,6 +4,7 @@ from typing import Optional
 from rich import box
 from rich.console import Console
 from rich.panel import Panel
+from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.text import Text
 
 console = Console()
@@ -56,3 +57,21 @@ def transcript_panel(text: str) -> Panel:
 def error_panel(message: str) -> Panel:
     body = Text(message, style="bold red")
     return Panel(body, title="Error", border_style="red")
+
+
+def transcription_progress() -> Progress:
+    """A loading bar shown while transcription is processing.
+
+    Whisper/the OpenAI API don't report fine-grained percentage progress, so
+    this pulses continuously (an indeterminate bar) to reassure the user the
+    app is actively working rather than stuck, from the moment recording
+    stops until the transcript is ready.
+    """
+    return Progress(
+        SpinnerColumn(),
+        TextColumn("[bold cyan]{task.description}"),
+        BarColumn(),
+        TimeElapsedColumn(),
+        console=console,
+        transient=True,
+    )

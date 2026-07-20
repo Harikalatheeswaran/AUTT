@@ -24,9 +24,10 @@
 7. [Speech To Text How Whisper Turns Sound Into Words](#7-speech-to-text-how-whisper-turns-sound-into-words)
 8. [Walking Through The Code File By File](#8-walking-through-the-code-file-by-file)
 9. [Design Decisions And Trade Offs](#9-design-decisions-and-trade-offs)
-10. [Concepts You Need To Build Something Like This Yourself](#10-concepts-you-need-to-build-something-like-this-yourself)
-11. [A Suggested Learning Path](#11-a-suggested-learning-path)
-12. [One Paragraph Summary Feynman Style](#12-one-paragraph-summary-feynman-style)
+10. [Testing Your Code Why Pytest Matters](#10-testing-your-code-why-pytest-matters)
+11. [Concepts You Need To Build Something Like This Yourself](#11-concepts-you-need-to-build-something-like-this-yourself)
+12. [A Suggested Learning Path](#12-a-suggested-learning-path)
+13. [One Paragraph Summary Feynman Style](#13-one-paragraph-summary-feynman-style)
 
 ---
 
@@ -613,7 +614,166 @@ new dependency actually brings with it before adopting it.
 
 ---
 
-## 10. Concepts You Need To Build Something Like This Yourself
+## 10. Testing Your Code Why Pytest Matters
+
+### Why bother testing at all
+
+Here's the first-principles question: **how do you know your code works?** You could
+run the program by hand and look at the output — but that only proves it worked once,
+today, on your machine. A week later you change one function, and something else, far
+away in the codebase, silently breaks. You won't notice until a user hits the bug.
+
+An analogy: imagine a school where the only way to check if students understood a topic
+was to never give exams — just assume they learned it because you taught it once. That
+obviously doesn't work. Tests are exams for your code — small, repeatable checks that
+prove a specific piece of behavior still works, every single time you run them, in
+seconds.
+
+Automated tests give you three concrete things:
+
+- **A safety net.** Change code confidently, because if you break something, a test
+  fails immediately — instead of a user finding out for you, later, in production.
+- **Living documentation.** A test named `test_has_max_time_elapsed_true` tells you
+  exactly what that function is supposed to do, better than a comment ever could,
+  because it's proven, not just claimed.
+- **A design pressure toward simpler code.** Code that's hard to test is very often
+  poorly structured code (see below) — writing tests early tends to push you toward
+  cleaner designs.
+
+### What pytest actually is
+
+[pytest](https://docs.pytest.org/) is a Python library that:
+
+1. **Discovers** test code automatically (any file named `test_*.py` or `*_test.py`,
+   and inside it, any function named `test_*`).
+2. **Runs** each of those functions.
+3. **Reports** which ones passed and which ones failed, and why, showing you exactly
+   which value was wrong.
+
+That's the entire concept. You don't need a special "test language" — a pytest test is
+just a normal Python function that uses the plain `assert` keyword to state "this should
+be true." If the `assert` is true, the test passes silently. If it's false, pytest shows
+you exactly what was expected vs. what actually happened.
+
+```text
+ PYTEST TEST-RUN FLOW
+ ┌──────────────────────────┐
+ │ 1. You run: pytest       │
+ └────────────┬─────────────┘
+              ▼
+ ┌────────────────────────────────────────────┐
+ │ 2. DISCOVERY                               │
+ │    scan for files named test_*.py          │
+ │    scan inside them for def test_*(): ...  │
+ └────────────┬───────────────────────────────┘
+              ▼
+ ┌────────────────────────────────────────────┐
+ │ 3. RUN each test function, one by one      │
+ │    each one is 100% independent            │
+ └────────────┬───────────────────────────────┘
+              ▼
+ ┌────────────────────────────────────────────┐
+ │ 4. REPORT                                  │
+ │    .  = passed     F = failed              │
+ │    shows a diff for every failure          │
+ └────────────────────────────────────────────┘
+```
+
+### The anatomy of one test: Arrange, Act, Assert
+
+Almost every good test, in any language, follows the same three-step shape:
+
+```text
+ ARRANGE  -> set up the inputs / starting state
+ ACT      -> call the function you're actually testing
+ ASSERT   -> check the result is what you expected
+```
+
+Here's the smallest possible real example, completely outside this project, to show the
+idea in isolation:
+
+```python
+# a plain function, in say calculator.py
+def add(a, b):
+    return a + b
+
+# a test for it, in test_calculator.py
+def test_add():
+    result = add(2, 3)     # ARRANGE (inputs 2, 3) + ACT (call add)
+    assert result == 5     # ASSERT (check the outcome)
+```
+
+Save both files in the same folder and run `pytest` — no configuration needed. Pytest
+finds `test_calculator.py` because of its `test_` prefix, finds `test_add()` inside it
+for the same reason, runs it, and reports one passing test. Change `add()` to
+(accidentally) return `a - b`, run pytest again, and it fails loudly with a clear
+message showing the expected `5` didn't match the actual `-1` — that's the safety net in
+action.
+
+### Why some functions are easy to test and others aren't
+
+This is one of the most useful lessons testing teaches you about software design.
+Compare two kinds of functions:
+
+- **Pure logic functions** — the same input always gives the same output, and they
+  don't touch the microphone, network, disk, or clock. Example from this project:
+  `has_max_time_elapsed(start_time, max_seconds, current_time)` in `src/autt/audio.py`
+  — given the same three numbers, it always returns the same True/False. Trivial to
+  test, no hardware or mocking required.
+- **I/O / hardware-bound functions** — their result depends on the outside world (a
+  real microphone, a real neural network, the real current time, a real file on disk).
+  Example: `record_audio()` needs an actual audio device; `Transcriber.transcribe()`
+  needs an actual (large, slow) model. These are possible to test, but need extra tools
+  (fake/"mock" microphones, recorded sample files, etc.) that add complexity.
+
+The practical lesson used throughout this project: whenever possible, separate the pure
+logic part of a function from its talks-to-the-real-world part, so the logic can be
+tested directly, quickly, and without any special hardware — exactly what makes
+`has_max_time_elapsed` and `format_save_filename` easy, focused, one-line-assert tests.
+
+### How this project actually uses pytest
+
+The whole test suite lives in one file, `tests/test_autt.py`. It has four tests:
+
+- `test_format_save_filename` — does a fixed timestamp always produce the exact
+  expected filename string? (No file is actually written — this only tests the naming
+  logic, not disk I/O.)
+- `test_has_max_time_elapsed_false` and `test_has_max_time_elapsed_true` — given fake,
+  fixed "clock" values (`current_time=...`), does the timeout math come out right, both
+  just-under and exactly-at the limit? This is why that function accepts an optional
+  `current_time` parameter in the first place — it lets tests supply a fake clock
+  instead of depending on the real one, which would make the test slow and
+  non-repeatable.
+- `test_stop_event_can_be_set` — confirms the basic on/off behavior of the
+  `threading.Event` flag used for the concurrency pattern in
+  [Section 6](#6-concurrency-how-we-record-while-listening-for-a-stop-key), without
+  needing a real keyboard or microphone at all.
+
+Notice the pattern: every one of these tests targets a pure, deterministic piece of
+behavior. Deliberately **not** tested directly: `record_audio()`,
+`Transcriber.transcribe()`, and the interactive prompts in `main.py`. Those all need a
+real microphone, a real multi-hundred-MB model, or a live terminal — trying to
+unit-test them directly would mean the test suite needs special hardware/mocking just to
+run at all, which defeats the point of tests being fast and runnable by anyone,
+anywhere, in seconds. This is a normal, deliberate trade-off in real-world testing: test
+what you can test cheaply and reliably; verify the rest by hand or with slower, separate
+integration tests.
+
+### Running the tests in this project
+
+```bash
+uv sync --extra test   # installs pytest (a dev-only tool, not needed to run AUTT itself)
+uv run pytest -q       # discovers tests/test_autt.py, runs it, reports pass/fail
+```
+
+That's also exactly why `pytest` lives under `[project.optional-dependencies]` in
+`pyproject.toml` rather than the main `dependencies` list — someone just using the
+`autt` CLI never needs pytest installed at all; only contributors running or writing
+tests do.
+
+---
+
+## 11. Concepts You Need To Build Something Like This Yourself
 
 If you want to build a project like this from scratch on your own, here is the concept
 checklist, roughly in the order you'd naturally learn them:
@@ -650,7 +810,7 @@ checklist, roughly in the order you'd naturally learn them:
 
 ---
 
-## 11. A Suggested Learning Path
+## 12. A Suggested Learning Path
 
 A hands-on way to build up to this project, one small working program at a time:
 
@@ -676,7 +836,7 @@ before combining them, exactly the way this document broke the problem down.
 
 ---
 
-## 12. One Paragraph Summary Feynman Style
+## 13. One Paragraph Summary Feynman Style
 
 - Sound is just numbers changing over time.
 - We grab those numbers from a microphone or speaker using a library that talks to the

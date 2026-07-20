@@ -2,20 +2,19 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import shutil
 import subprocess
 import tempfile
 import threading
 import time
 from pathlib import Path
 
-from .audio import AudioError, record_audio
+from .audio import AudioDeviceOption, AudioError, list_audio_devices, record_audio
+from .ffmpeg_support import ensure_ffmpeg_on_path
 from .keyboard import KeyboardStopError, create_stop_listener
 from .transcriber import Transcriber, TranscriptionError
 from .ui import (
     console,
     error_panel,
-    layout_panels,
     render_instructions,
     status_panel,
     transcript_panel,
@@ -32,7 +31,20 @@ def format_save_filename(timestamp: datetime.datetime) -> str:
 
 
 def format_audio_filename(timestamp: datetime.datetime, extension: str = "mp3") -> str:
-    return timestamp.strftime(f"Autt-%Y%m%d-%H%M%S.{extension}")
+    return timestamp.strftime(f"AUTT_Audio_%Y%m%d-%H%M%S.{extension}")
+
+
+def stage_temp_audio(audio_folder: Path, wav_bytes: bytes, timestamp: datetime.datetime) -> Path:
+    """Temporarily persist the just-captured audio to the Audio/ folder.
+
+    This file is a safety-net copy of the recording (in case a crash happens
+    during transcription) and is deleted automatically unless the user later
+    chooses to save the recording explicitly.
+    """
+    audio_folder.mkdir(parents=True, exist_ok=True)
+    temp_path = audio_folder / f"{format_audio_filename(timestamp, 'wav')}.tmp"
+    temp_path.write_bytes(wav_bytes)
+    return temp_path
 
 
 def prompt_yes_no(prompt: str) -> bool:
@@ -41,7 +53,7 @@ def prompt_yes_no(prompt: str) -> bool:
 
 
 def ffmpeg_available() -> bool:
-    return shutil.which("ffmpeg") is not None
+    return ensure_ffmpeg_on_path() is not None
 
 
 def save_audio_file(wav_bytes: bytes, audio_path: Path) -> Path:
@@ -85,6 +97,21 @@ def countdown(seconds: int = 3) -> None:
         time.sleep(1)
 
 
+def prompt_for_audio_device(devices: list[AudioDeviceOption]) -> AudioDeviceOption:
+    """Show a numbered menu of detected audio sources and return the chosen one."""
+    console.print("Select an audio source:", style="bold cyan")
+    for position, option in enumerate(devices, start=1):
+        console.print(f"  {position}. {option.display}")
+
+    while True:
+        choice = console.input("Enter option number: ").strip()
+        if choice.isdigit():
+            selected = int(choice)
+            if 1 <= selected <= len(devices):
+                return devices[selected - 1]
+        console.print("Invalid selection, please try again.", style="bold red")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Interactive transcription CLI with Rich UI.")
     parser.add_argument("--stop-key", default=DEFAULT_STOP_KEY, help="Key to stop recording (default: esc)")
@@ -101,13 +128,37 @@ def parse_args() -> argparse.Namespace:
         help="Transcription engine to use.",
     )
     parser.add_argument("--model", help="Offline model name for transcription when using offline engine.")
+    parser.add_argument(
+        "--source",
+        choices=["microphone", "system"],
+        default=None,
+        help=(
+            "Audio source: 'microphone' or 'system' (records system audio output, Windows only). "
+            "If omitted, you'll be prompted interactively to pick a detected device."
+        ),
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
     console.clear()
-    instructions = render_instructions(args.stop_key, args.max_seconds, args.engine, args.model)
+
+    device_option: AudioDeviceOption | None = None
+    if args.source is None:
+        try:
+            devices = list_audio_devices()
+        except AudioError as exc:
+            console.print(error_panel(str(exc)))
+            return 1
+        device_option = prompt_for_audio_device(devices)
+        source_label = device_option.display
+    else:
+        source_label = args.source
+
+    instructions = render_instructions(
+        args.stop_key, args.max_seconds, args.engine, args.model, source_label
+    )
     console.print(instructions)
     console.print("Press Enter to begin recording.", style="bold green")
     try:
@@ -130,7 +181,12 @@ def main() -> int:
     console.print(status_panel(True, f"Listening now. Press {args.stop_key} to stop."))
 
     try:
-        wav_bytes, duration = record_audio(stop_event, args.max_seconds)
+        wav_bytes, duration = record_audio(
+            stop_event,
+            args.max_seconds,
+            source=args.source or "microphone",
+            device_option=device_option,
+        )
         stopped_by_max = duration >= args.max_seconds
     except AudioError as exc:
         console.print(error_panel(str(exc)))
@@ -140,38 +196,56 @@ def main() -> int:
 
     stop_message = "Maximum time reached." if stopped_by_max else "Stopped by user."
     console.print(status_panel(False, stop_message))
-    console.print(transcript_panel("Transcribing audio now..."))
 
-    transcriber = Transcriber(engine=args.engine, model=args.model)
+    audio_folder = Path("Audio")
+    recording_timestamp = datetime.datetime.now()
+    temp_audio_path = stage_temp_audio(audio_folder, wav_bytes, recording_timestamp)
+    console.print(
+        f"Audio temporarily stored at {temp_audio_path} (auto-deleted unless you choose to save it).",
+        style="dim",
+    )
+
     try:
-        transcript_text = transcriber.transcribe(wav_bytes)
-    except TranscriptionError as exc:
-        console.print(error_panel(str(exc)))
-        return 1
+        console.print(transcript_panel("Transcribing audio now..."))
 
-    console.print(layout_panels(status_panel(False, stop_message), transcript_panel(transcript_text)))
+        transcriber = Transcriber(engine=args.engine, model=args.model)
+        try:
+            transcript_text = transcriber.transcribe(wav_bytes)
+        except TranscriptionError as exc:
+            console.print(error_panel(str(exc)))
+            return 1
 
-    if prompt_yes_no("Save transcript? (y/n)"):
-        filename = format_save_filename(datetime.datetime.now())
-        path = Path(filename)
-        path.write_text(transcript_text, encoding="utf-8")
-        console.print(f"Saved transcript to {path}", style="bold green")
-    else:
-        console.print("Transcript not saved.", style="bold yellow")
+        console.print(status_panel(False, stop_message))
+        console.print()
+        console.print()
+        console.print()
+        console.print(transcript_panel(transcript_text))
 
-    if prompt_yes_no("Save audio recording? (y/n)"):
-        audio_folder = Path("Audio")
-        audio_folder.mkdir(parents=True, exist_ok=True)
-        audio_filename = format_audio_filename(datetime.datetime.now(), "mp3")
-        audio_path = audio_folder / audio_filename
-        saved_path = save_audio_file(wav_bytes, audio_path)
-        console.print(f"Saved audio to {saved_path}", style="bold green")
-        if saved_path.suffix == ".wav":
-            console.print(
-                "ffmpeg is not available, so audio was saved as WAV instead of MP3.",
-                style="yellow",
-            )
-    else:
-        console.print("Audio recording discarded.", style="bold yellow")
+        if prompt_yes_no("Save transcript? (y/n)"):
+            filename = format_save_filename(datetime.datetime.now())
+            path = Path(filename)
+            path.write_text(transcript_text, encoding="utf-8")
+            console.print(f"Saved transcript to {path}", style="bold green")
+        else:
+            console.print("Transcript not saved.", style="bold yellow")
 
-    return 0
+        if prompt_yes_no("Save audio recording? (y/n)"):
+            audio_filename = format_audio_filename(recording_timestamp, "mp3")
+            audio_path = audio_folder / audio_filename
+            saved_path = save_audio_file(wav_bytes, audio_path)
+            console.print(f"Saved audio to {saved_path}", style="bold green")
+            if saved_path.suffix == ".wav":
+                console.print(
+                    "ffmpeg is not available, so audio was saved as WAV instead of MP3.",
+                    style="yellow",
+                )
+        else:
+            console.print("Audio recording discarded (temporary file removed).", style="bold yellow")
+
+        return 0
+    finally:
+        if temp_audio_path.exists():
+            try:
+                temp_audio_path.unlink()
+            except OSError:
+                pass

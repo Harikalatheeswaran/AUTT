@@ -10,10 +10,11 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "rich",
-    "sounddevice",
     "openai-whisper",
     "pynput",
-    "openai",
+    "openai>=1.0.0",
+    "soundcard>=0.4.6",
+    "imageio-ffmpeg>=0.6.0",
 ]
 
 [project.optional-dependencies]

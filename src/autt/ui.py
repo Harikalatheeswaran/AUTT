@@ -1,19 +1,26 @@
 from __future__ import annotations
 
 from typing import Optional
-from rich.console import Console, Group
+from rich import box
+from rich.console import Console
 from rich.panel import Panel
-from rich.columns import Columns
 from rich.text import Text
 
 console = Console()
 
 
-def render_instructions(stop_key: str, max_seconds: int, engine: str, model: Optional[str]) -> Panel:
+def render_instructions(
+    stop_key: str,
+    max_seconds: int,
+    engine: str,
+    model: Optional[str],
+    source: str = "microphone",
+) -> Panel:
     text = Text()
     text.append("Interactive transcription is ready.\n", style="bold green")
     text.append("\n")
     text.append("Press Enter to start recording.\n")
+    text.append(f"Audio source: {source}\n")
     text.append(f"Stop listening with the configured key: {stop_key}\n")
     text.append(f"Maximum listening time: {max_seconds} seconds\n")
     text.append(f"Engine: {engine}\n")
@@ -37,13 +44,15 @@ def status_panel(is_listening: bool, message: str) -> Panel:
 
 def transcript_panel(text: str) -> Panel:
     body = Text(text or "[italic grey50]Waiting for transcription...[/]", justify="left")
-    return Panel(body, title="Transcription", border_style="cyan")
+    return Panel(
+        body,
+        title="Transcription",
+        border_style="bold cyan",
+        box=box.HEAVY,
+        padding=(1, 2),
+    )
 
 
 def error_panel(message: str) -> Panel:
     body = Text(message, style="bold red")
     return Panel(body, title="Error", border_style="red")
-
-
-def layout_panels(status: Panel, transcript: Panel) -> Columns:
-    return Columns([status, transcript])

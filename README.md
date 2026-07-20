@@ -193,10 +193,8 @@ These tests verify filename formatting and stop/max-time state behavior.
 
 ## Concept
 
-Curious how "converting audio to text" actually works under the hood, and what you'd
-need to know to build something like this yourself? See
-[Concept & Problem Solving.md](Concept%20&%20Problem%20Solving.md) for a from-first-principles
-walkthrough: how the problem was broken down, which Python modules solve each piece
-(and why), the code architecture with ASCII flow diagrams, and a suggested learning
-path if you want to build a similar tool on your own.
+- Curious how "converting audio to text" actually works under the hood, and what you'd
+need to know to build something like this yourself? 
+- See [Concept & Problem Solving.md](Concept%20&%20Problem%20Solving.md) for a 
+`from-first-principles walkthrough`: how the problem was broken down, which Python modules solve each piece (and why), the code architecture with ASCII flow diagrams, and a suggested learning path if you want to build a similar tool on your own.
 

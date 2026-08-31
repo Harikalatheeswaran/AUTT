@@ -82,6 +82,21 @@ def error_panel(message: str) -> Panel:
     return Panel(body, title="Error", border_style="red")
 
 
+def live_transcript_panel(text: str, status: str = "Listening...") -> Panel:
+    """Panel used by the streaming path: growing transcript plus a status line."""
+    body = Text()
+    body.append(f"{status}\n\n", style="bold green")
+    body.append(text or "[italic grey50]Waiting for speech...[/]")
+    return Panel(
+        body,
+        title="Live Transcription",
+        subtitle="[dim]transcribes each utterance as you pause[/]",
+        border_style="bold cyan",
+        box=box.HEAVY,
+        padding=(1, 2),
+    )
+
+
 def audio_source_menu_panel(devices: Sequence["AudioDeviceOption"]) -> Panel:
     """Render the numbered audio source picker as a panel instead of plain lines."""
     body = Text()

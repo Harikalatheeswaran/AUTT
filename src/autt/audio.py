@@ -5,7 +5,7 @@ import time
 import wave
 import threading
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 
 class AudioError(Exception):
@@ -120,6 +120,47 @@ def list_audio_devices() -> List[AudioDeviceOption]:
     return options
 
 
+def resolve_capture_device(
+    source: str,
+    device_option: Optional[AudioDeviceOption] = None,
+    channels: int = 1,
+    sample_rate: int = 48000,
+) -> Tuple[Any, int, int, str]:
+    """Open the soundcard microphone/loopback device for the given source.
+
+    Returns (mic, channels, sample_rate, kind). Shared by the batch recorder
+    and the streaming pipeline so device handling stays in one place.
+    """
+    try:
+        import soundcard as sc
+    except ImportError as exc:
+        raise AudioError("Missing dependency: install soundcard") from exc
+
+    if device_option is not None:
+        kind = device_option.kind
+        device_id: Optional[str] = device_option.device_id
+        channels = device_option.channels
+        sample_rate = device_option.sample_rate
+    else:
+        kind = source
+        device_id = None
+
+    try:
+        if kind == "system":
+            speaker_id = device_id if device_id is not None else sc.default_speaker().id
+            mic = sc.get_microphone(id=speaker_id, include_loopback=True)
+        elif kind == "microphone":
+            mic = sc.get_microphone(id=device_id) if device_id is not None else sc.default_microphone()
+        else:
+            raise AudioError(f"Unsupported audio source: {kind}")
+    except AudioError:
+        raise
+    except Exception as exc:
+        raise AudioError("Unable to access the selected audio device.") from exc
+
+    return mic, channels, sample_rate, kind
+
+
 def record_audio(
     stop_event: threading.Event,
     max_seconds: int,
@@ -138,38 +179,13 @@ def record_audio(
     device instead of the default one for the given source.
     """
     try:
-        import soundcard as sc
-    except ImportError as exc:
-        raise AudioError("Missing dependency: install soundcard") from exc
-
-    try:
         import numpy as np
     except ImportError as exc:
         raise AudioError("Missing dependency: install numpy") from exc
 
-    if device_option is not None:
-        kind = device_option.kind
-        device_id: Optional[str] = device_option.device_id
-        channels = device_option.channels
-        sample_rate = device_option.sample_rate
-    else:
-        kind = source
-        device_id = None
-
-    try:
-        if kind == "system":
-            if device_id is not None:
-                mic = sc.get_microphone(id=device_id, include_loopback=True)
-            else:
-                mic = sc.get_microphone(id=sc.default_speaker().id, include_loopback=True)
-        elif kind == "microphone":
-            mic = sc.get_microphone(id=device_id) if device_id is not None else sc.default_microphone()
-        else:
-            raise AudioError(f"Unsupported audio source: {kind}")
-    except AudioError:
-        raise
-    except Exception as exc:
-        raise AudioError("Unable to access the selected audio device.") from exc
+    mic, channels, sample_rate, kind = resolve_capture_device(
+        source, device_option, channels=channels, sample_rate=sample_rate
+    )
 
     # Small blocks keep us responsive to stop_event without busy-polling: each
     # recorder.record() call blocks until that many frames are available.

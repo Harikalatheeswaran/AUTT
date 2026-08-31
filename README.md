@@ -26,7 +26,7 @@ uv sync
 3. If you prefer, you can also install dependencies manually with pip:
 
 ```bash
-python -m pip install -U "rich" "soundcard" "openai-whisper" "pynput" "openai>=1.0.0" "imageio-ffmpeg"
+python -m pip install -U "rich" "soundcard" "openai-whisper" "pynput" "openai>=1.0.0" "imageio-ffmpeg" "silero-vad"
 ```
 
 4. Run via `uv` from the repository root:
@@ -100,6 +100,23 @@ uv run -m autt -- --source system
 
 System audio capture works out of the box on **Windows** (WASAPI loopback via the `soundcard` package). On Linux/macOS it depends on a monitor/virtual audio device being available and may not work.
 
+### Silence detection (VAD) and live mode
+By default, AUTT runs **voice activity detection (VAD)** using [Silero VAD](https://github.com/snakers4/silero-vad): after recording, silent stretches are automatically trimmed out before transcription, so Whisper only processes actual speech (faster, and cleaner transcripts). Disable it with `--no-vad` to transcribe the full recording including pauses:
+
+```bash
+uv run -m autt -- --no-vad
+```
+
+**Live mode** transcribes each utterance as you pause, instead of once at the end. Pass `--stream`:
+
+```bash
+uv run -m autt -- --stream
+```
+
+In live mode, AUTT uses the same VAD to detect where each spoken phrase begins and ends, and shows the transcript growing in real time in a live panel. Combine it with `--source system` to live-caption a meeting or video.
+
+The silence-detection/streaming logic lives in `src/autt/vad.py` (batch trimming) and `src/autt/streaming.py` (live segmentation) — see [Concept & Problem Solving.md](Concept%20&%20Problem%20Solving.md) for a from-first-principles explanation of how it works.
+
 ### Engine selection
 The default engine is `offline`.
 
@@ -170,8 +187,10 @@ AUTT/
 │       ├── ffmpeg_support.py# Auto-provisions ffmpeg from imageio-ffmpeg if not on PATH
 │       ├── keyboard.py      # pynput stop-key listener
 │       ├── main.py          # CLI entrypoint and interactive flow
+│       ├── streaming.py     # Live (--stream) transcription, VAD-segmented per utterance
 │       ├── transcriber.py   # Offline/API transcription abstraction (whisper/openai)
-│       └── ui.py            # Rich panels and layout
+│       ├── ui.py            # Rich panels and layout
+│       └── vad.py           # Silero VAD silence detection / trimming
 └── tests/
     └── test_autt.py         # Unit tests
 ```

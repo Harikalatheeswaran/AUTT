@@ -12,12 +12,15 @@ from .audio import AudioDeviceOption, AudioError, list_audio_devices, record_aud
 from .banners import get_random_banner
 from .ffmpeg_support import ensure_ffmpeg_on_path
 from .keyboard import KeyboardStopError, create_stop_listener
+from .streaming import stream_transcribe
 from .transcriber import Transcriber, TranscriptionError
+from .vad import VADError, trim_silence
 from .ui import (
     audio_source_menu_panel,
     banner_panel,
     console,
     error_panel,
+    live_transcript_panel,
     render_instructions,
     status_panel,
     transcript_panel,
@@ -114,6 +117,41 @@ def prompt_for_audio_device(devices: list[AudioDeviceOption]) -> AudioDeviceOpti
         console.print("Invalid selection, please try again.", style="bold red")
 
 
+def run_streaming(
+    stop_event: threading.Event,
+    args: argparse.Namespace,
+    transcriber: Transcriber,
+    device_option: AudioDeviceOption | None,
+) -> tuple[bytes, str]:
+    """Drive stream_transcribe inside a live-updating Rich panel.
+
+    stream_transcribe calls the callbacks from this same thread, so updating
+    the Live display from them is single-threaded and safe.
+    """
+    from rich.live import Live
+
+    state = {"text": "", "status": "Listening..."}
+    with Live(live_transcript_panel("", state["status"]), console=console, refresh_per_second=8) as live:
+        def on_update(text: str) -> None:
+            state["text"] = text
+            live.update(live_transcript_panel(text, state["status"]))
+
+        def on_status(message: str) -> None:
+            state["status"] = message
+            live.update(live_transcript_panel(state["text"], message))
+
+        wav_bytes, transcript_text, _duration = stream_transcribe(
+            stop_event,
+            args.max_seconds,
+            transcriber,
+            source=args.source or "microphone",
+            device_option=device_option,
+            on_update=on_update,
+            on_status=on_status,
+        )
+    return wav_bytes, transcript_text
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Interactive transcription CLI with Rich UI.")
     parser.add_argument("--stop-key", default=DEFAULT_STOP_KEY, help="Key to stop recording (default: esc)")
@@ -138,6 +176,16 @@ def parse_args() -> argparse.Namespace:
             "Audio source: 'microphone' or 'system' (records system audio output, Windows only). "
             "If omitted, you'll be prompted interactively to pick a detected device."
         ),
+    )
+    parser.add_argument(
+        "--no-vad",
+        action="store_true",
+        help="Disable voice-activity detection (keep silent stretches instead of trimming them).",
+    )
+    parser.add_argument(
+        "--stream",
+        action="store_true",
+        help="Live mode: transcribe each utterance as you pause, instead of once at the end.",
     )
     return parser.parse_args()
 
@@ -183,22 +231,44 @@ def main() -> int:
     start_time = time.monotonic()
     console.print(status_panel(True, f"Listening now. Press {args.stop_key} to stop."))
 
-    try:
-        wav_bytes, duration = record_audio(
-            stop_event,
-            args.max_seconds,
-            source=args.source or "microphone",
-            device_option=device_option,
-        )
-        stopped_by_max = duration >= args.max_seconds
-    except AudioError as exc:
-        console.print(error_panel(str(exc)))
-        return 1
-    finally:
-        listener.stop()
+    transcriber = Transcriber(engine=args.engine, model=args.model)
+    transcript_text: str | None = None
 
-    stop_message = "Maximum time reached." if stopped_by_max else "Stopped by user."
-    console.print(status_panel(False, stop_message))
+    if args.stream:
+        try:
+            wav_bytes, transcript_text = run_streaming(stop_event, args, transcriber, device_option)
+        except (AudioError, VADError) as exc:
+            console.print(error_panel(str(exc)))
+            return 1
+        finally:
+            listener.stop()
+        stop_message = "Recording finished."
+    else:
+        try:
+            wav_bytes, duration = record_audio(
+                stop_event,
+                args.max_seconds,
+                source=args.source or "microphone",
+                device_option=device_option,
+            )
+            stopped_by_max = duration >= args.max_seconds
+        except AudioError as exc:
+            console.print(error_panel(str(exc)))
+            return 1
+        finally:
+            listener.stop()
+
+        stop_message = "Maximum time reached." if stopped_by_max else "Stopped by user."
+        console.print(status_panel(False, stop_message))
+
+        if not args.no_vad:
+            try:
+                wav_bytes = trim_silence(wav_bytes)
+            except VADError as exc:
+                console.print(
+                    f"Voice-activity detection unavailable ({exc}); using full recording.",
+                    style="dim",
+                )
 
     audio_folder = Path("Audio")
     recording_timestamp = datetime.datetime.now()
@@ -209,15 +279,15 @@ def main() -> int:
     )
 
     try:
-        transcriber = Transcriber(engine=args.engine, model=args.model)
-        try:
-            with transcription_progress() as progress:
-                task = progress.add_task("Transcribing audio now...", total=None)
-                transcript_text = transcriber.transcribe(wav_bytes)
-                progress.update(task, completed=True)
-        except TranscriptionError as exc:
-            console.print(error_panel(str(exc)))
-            return 1
+        if transcript_text is None:
+            try:
+                with transcription_progress() as progress:
+                    task = progress.add_task("Transcribing audio now...", total=None)
+                    transcript_text = transcriber.transcribe(wav_bytes)
+                    progress.update(task, completed=True)
+            except TranscriptionError as exc:
+                console.print(error_panel(str(exc)))
+                return 1
 
         console.print(status_panel(False, stop_message))
         console.print()

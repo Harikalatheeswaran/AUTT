@@ -22,12 +22,13 @@
 5. [System Architecture And Data Flow](#5-system-architecture-and-data-flow)
 6. [Concurrency How We Record While Listening For A Stop Key](#6-concurrency-how-we-record-while-listening-for-a-stop-key)
 7. [Speech To Text How Whisper Turns Sound Into Words](#7-speech-to-text-how-whisper-turns-sound-into-words)
-8. [Walking Through The Code File By File](#8-walking-through-the-code-file-by-file)
-9. [Design Decisions And Trade Offs](#9-design-decisions-and-trade-offs)
-10. [Testing Your Code Why Pytest Matters](#10-testing-your-code-why-pytest-matters)
-11. [Concepts You Need To Build Something Like This Yourself](#11-concepts-you-need-to-build-something-like-this-yourself)
-12. [A Suggested Learning Path](#12-a-suggested-learning-path)
-13. [One Paragraph Summary Feynman Style](#13-one-paragraph-summary-feynman-style)
+8. [Silence Detection And Live Streaming With Silero VAD](#8-silence-detection-and-live-streaming-with-silero-vad)
+9. [Walking Through The Code File By File](#9-walking-through-the-code-file-by-file)
+10. [Design Decisions And Trade Offs](#10-design-decisions-and-trade-offs)
+11. [Testing Your Code Why Pytest Matters](#11-testing-your-code-why-pytest-matters)
+12. [Concepts You Need To Build Something Like This Yourself](#12-concepts-you-need-to-build-something-like-this-yourself)
+13. [A Suggested Learning Path](#13-a-suggested-learning-path)
+14. [One Paragraph Summary Feynman Style](#14-one-paragraph-summary-feynman-style)
 
 ---
 
@@ -113,6 +114,7 @@ from [Section 2](#2-the-problem-broken-down-from-first-principles). None of them
 | Turn speech into text (offline) | [`openai-whisper`](https://github.com/openai/whisper) | A pretrained neural network (see [Section 7](#7-speech-to-text-how-whisper-turns-sound-into-words)) that maps audio to text, runs entirely on your own CPU/GPU, no internet needed |
 | Turn speech into text (cloud) | [`openai`](https://pypi.org/project/openai/) (Python SDK) | A thin HTTP client for calling OpenAI's hosted Whisper API instead of running the model locally |
 | Decode audio for Whisper / export MP3 | `ffmpeg` (via [`imageio-ffmpeg`](https://pypi.org/project/imageio-ffmpeg/)) | Whisper itself requires the external `ffmpeg` program to decode audio; we bundle a copy via a small pip package so users don't need to install it separately |
+| Detect speech vs. silence (trim / segment audio) | [`silero-vad`](https://github.com/snakers4/silero-vad) | A tiny pretrained neural network that labels which parts of audio are actually speech, so we can trim out silence and cut recordings into utterance-sized chunks (see [Section 8](#8-silence-detection-and-live-streaming-with-silero-vad)) |
 | Nice terminal output | [`rich`](https://rich.readthedocs.io/) | Gives us colored panels, styled text, and layout primitives instead of hand-rolling ANSI escape codes |
 | Parse command-line flags (`--engine`, `--max-seconds`, ...) | `argparse` (standard library) | Turns `--stop-key q` typed by a user into a clean Python object (`args.stop_key`) |
 | Temp files & cleanup | `tempfile`, `pathlib`, `contextlib` (standard library) | Safe, cross-platform ways to create scratch files and guarantee cleanup even when errors happen |
@@ -489,7 +491,7 @@ spectrogram) requires decoding whatever audio format is given into a consistent 
 sample stream first — Whisper's own code shells out to the `ffmpeg` command-line tool
 to do that decoding, regardless of what audio library *we* used to record it. That's why
 `src/autt/ffmpeg_support.py` exists: to guarantee `ffmpeg` is available (see
-[Section 9](#9-design-decisions-and-trade-offs)).
+[Section 10](#10-design-decisions-and-trade-offs)).
 
 **Two ways this project uses Whisper** (see `src/autt/transcriber.py`):
 
@@ -501,11 +503,162 @@ to do that decoding, regardless of what audio library *we* used to record it. Th
   internet connection and an `OPENAI_API_KEY`.
 
 Both paths return the exact same thing to the rest of the program: a plain Python
-`str`. That's a deliberate design choice — see the next section.
+`str`. That's a deliberate design choice — the rest of the program never needs to know
+which engine produced the text.
 
 ---
 
-## 8. Walking Through The Code File By File
+## 8. Silence Detection And Live Streaming With Silero VAD
+
+Once we could capture sound and turn it into text, two real-world annoyances remained:
+
+1. **People pause.** A 60-second recording might be **20 seconds of talking and 40
+   seconds of silence** — yet we were feeding *all* of it to Whisper, wasting time and CPU.
+2. **Batch feel.** The old flow was "record everything → stop → wait → get all the text
+   at once." It works, but it feels slow: you get nothing until the very end.
+
+Both problems have the same root need: **the program has to know which moments contain
+speech and which are silence.** That capability is called **Voice Activity Detection
+(VAD)**.
+
+### What is VAD, in plain words?
+
+Imagine a friend with their finger on a "record" button who only presses it while you're
+actually talking, and lets go the instant you go quiet. VAD is that friend, automated:
+given a stream of audio, it answers one question over and over — *"is someone speaking
+right now, yes or no?"*
+
+You **cannot** do this reliably with a simple "is it loud?" rule, because background hum,
+keyboard clicks, and breaths are also "loud-ish," while quiet speech is "soft-ish."
+
+- Telling speech apart from non-speech is a **pattern-recognition** problem — the same kind
+  of problem as recognizing words (see [Section 7](#7-speech-to-text-how-whisper-turns-sound-into-words)),
+  just much smaller.
+
+### What is Silero VAD specifically?
+
+[**Silero VAD**](https://github.com/snakers4/silero-vad) is a tiny pretrained neural
+network whose *only* job is that yes/no speech question. It's the perfect tool here
+because it is:
+
+- **Small & fast** — a few megabytes; it runs in real time on a plain CPU, unlike the
+  much larger Whisper model.
+- **Robust** — trained on lots of real-world noisy audio, so it beats naive
+  loudness/energy thresholds.
+- **Simple to use** — you feed it small fixed-size chunks of 16 kHz audio and it tells
+  you where speech starts and ends.
+
+Think of it as a **bouncer at a door**: it doesn't care *what* you say (that's Whisper's
+job), only *whether* you're speaking at all — and it only lets the "speech" moments
+through to the expensive transcription step.
+
+### The one rule Silero has: 16 kHz, 512-sample windows
+
+Silero was trained to look at audio in fixed little windows: exactly **512 samples at a
+time**, at a **16,000 Hz** sample rate (about 32 milliseconds of sound per window).
+
+- Our microphone records at 48,000 Hz, so before handing audio to Silero we **downsample** it
+  to 16 kHz (roughly, keep 1 sample out of every 3).
+- Important: we only downsample the *copy we show Silero for detection* — the actual audio
+  we keep and transcribe stays at full quality.
+- Silero is just the bouncer; it doesn't need hi-fi to decide "speech or not."
+
+### Where the logic lives
+
+| File | Role |
+|---|---|
+| `src/autt/vad.py` | **Batch** silence-trimming: takes a finished recording and returns a copy with the silent stretches cut out. |
+| `src/autt/streaming.py` | **Live** segmentation: uses the *same* VAD, but on audio as it arrives, to cut it into utterance-sized chunks and transcribe each one immediately. |
+
+Two files, one idea, two timings: `vad.py` runs **after** recording; `streaming.py` runs
+**during** recording.
+
+### How batch silence-trimming works (`vad.py`)
+
+This is the default path (you can turn it off with `--no-vad`). After you stop recording,
+before transcription:
+
+```text
+  full recording (with pauses)
+            │
+            ▼
+  make a 16 kHz mono COPY  ──────► Silero VAD
+            │                          │
+            │                 "speech is at 0.0-2.1s,
+            │                  and 5.4-9.8s" (timestamps)
+            ▼                          │
+  slice those time ranges out ◄────────┘
+  of the ORIGINAL full-quality audio
+            │
+            ▼
+  shorter recording = speech only  ──► Whisper (faster, cheaper)
+```
+
+The key trick:
+
+- Silero reports **time ranges** ("speech happened from second 5.4 to 9.8").
+- We then cut those exact ranges out of the *original* audio and glue them together,
+  throwing away everything in between.
+- Whisper then only sees speech, so it finishes faster and never wastes effort
+  "transcribing" silence.
+- If Silero finds *no* speech at all, we play it safe and keep the original audio untouched
+  (better to transcribe too much than to accidentally delete everything).
+
+### How live streaming works (`streaming.py`, `--stream`)
+
+Streaming reuses the same bouncer, but instead of waiting for the whole recording it
+feeds Silero the audio *as it's captured*, using Silero's streaming helper
+(`VADIterator`) which emits two kinds of events: **"speech just started"** and **"speech
+just ended."**
+
+```text
+  PRODUCER THREAD                 MAIN THREAD (segment + transcribe)
+  ───────────────                 ─────────────────────────────────
+  mic records 50ms                pull block from queue
+  blocks, drops them   ──queue──► resample to 16kHz, feed Silero 512 at a time
+  onto a queue                         │
+                                       ├─ "speech started" → begin collecting a chunk
+                                       │
+                                       ├─ (keep collecting blocks into the chunk)
+                                       │
+                                       └─ "speech ended"  → send THAT chunk to Whisper,
+                                                            append its text to the live
+                                                            transcript on screen
+```
+
+So every time you finish a sentence and pause, that single utterance is transcribed and
+appears on screen — you don't wait for the whole session to end. This is why it *feels*
+much closer to live captioning than the batch flow.
+
+Two design details worth calling out (both mirror patterns from earlier sections):
+
+- **A background "producer" thread keeps capturing while the main thread transcribes.**
+  Whisper is slow, so if we transcribed on the *same* thread that reads the microphone,
+  we'd drop audio during transcription. Instead the producer thread just shovels raw
+  audio blocks onto a `queue.Queue` (a thread-safe conveyor belt), and the main thread
+  takes its time segmenting and transcribing — no audio is lost. This is the same
+  "two threads + a shared safe handoff" idea as the stop-key concurrency in
+  [Section 6](#6-concurrency-how-we-record-while-listening-for-a-stop-key), just with a
+  queue instead of an `Event`.
+- **Transcription happens on the main thread, not a third thread.** Because each finished
+  utterance is transcribed one at a time on a single thread, the transcript stays in the
+  right order and the on-screen live panel updates safely without any locking headaches.
+
+### Why this matters (the payoff)
+
+| Without VAD | With VAD |
+|---|---|
+| Whisper processes silence too (wasted CPU/time) | Whisper only sees speech (faster, cheaper) |
+| Chunk boundaries are arbitrary | Chunks break at natural pauses between sentences |
+| Text appears only at the very end | Text appears after each utterance (`--stream`) |
+
+In short: **Silero VAD is a tiny, fast "is this speech?" detector**, and AUTT uses it in
+two files — `vad.py` to trim silence out of finished recordings, and `streaming.py` to
+cut live audio into sentence-sized pieces so transcription can happen as you speak.
+
+---
+
+## 9. Walking Through The Code File By File
 
 ### `src/autt/audio.py` — capturing sound
 
@@ -554,6 +707,26 @@ folder and prepends that folder to the `PATH` environment variable for this proc
 so any subprocess launched afterwards (including inside Whisper) can find `ffmpeg` by
 name, automatically.
 
+### `src/autt/vad.py` — telling speech from silence
+
+Holds the **batch** silence-trimming logic (see [Section 8](#8-silence-detection-and-live-streaming-with-silero-vad)).
+`trim_silence(wav_bytes)` makes a 16 kHz mono copy of the recording, asks **Silero VAD**
+where speech occurs, and returns a new WAV containing only those speech ranges cut from
+the *original* full-quality audio. It's best-effort by design: if the VAD dependency or
+model isn't available it raises `VADError` (and `main.py` simply falls back to the full
+recording), and if no speech is detected it returns the audio unchanged so nothing is
+ever lost.
+
+### `src/autt/streaming.py` — transcribe as you speak
+
+The **live** (`--stream`) counterpart. `stream_transcribe(...)` runs a background
+producer thread that pushes 50 ms audio blocks onto a `queue.Queue`, while the main
+thread feeds those blocks through Silero's streaming `VADIterator`, cuts the audio at
+each speech start/end boundary, and transcribes each finished utterance immediately —
+appending the text to a live-updating Rich panel. See
+[Section 8](#8-silence-detection-and-live-streaming-with-silero-vad) for the full
+walkthrough of why it's structured this way.
+
 ### `src/autt/ui.py` — talking to the human
 
 Thin wrappers around `rich` building blocks (`Panel`, `Text`, `Console`). Each function
@@ -565,14 +738,15 @@ trivially testable and reusable.
 ### `src/autt/main.py` — the conductor
 
 This is the only file that knows the **order** of operations: parse args → pick a
-device → countdown → record → stage a temp copy → transcribe → display → offer to save
-transcript/audio → clean up. It calls into every other module but contains almost no
-low-level logic itself — it *orchestrates*. This is a very common and useful shape for
+device → countdown → record (optionally VAD-trimming silence, or `--stream` for live
+utterance-by-utterance transcription) → stage a temp copy → transcribe → display → offer
+to save transcript/audio → clean up. It calls into every other module but contains almost
+no low-level logic itself — it *orchestrates*. This is a very common and useful shape for
 a program's entrypoint: keep it thin, push real logic down into focused modules.
 
 ---
 
-## 9. Design Decisions And Trade Offs
+## 10. Design Decisions And Trade Offs
 
 Real engineering is full of "it depends" decisions. A few worth understanding:
 
@@ -614,7 +788,7 @@ new dependency actually brings with it before adopting it.
 
 ---
 
-## 10. Testing Your Code Why Pytest Matters
+## 11. Testing Your Code Why Pytest Matters
 
 ### Why bother testing at all
 
@@ -773,7 +947,7 @@ tests do.
 
 ---
 
-## 11. Concepts You Need To Build Something Like This Yourself
+## 12. Concepts You Need To Build Something Like This Yourself
 
 If you want to build a project like this from scratch on your own, here is the concept
 checklist, roughly in the order you'd naturally learn them:
@@ -810,7 +984,7 @@ checklist, roughly in the order you'd naturally learn them:
 
 ---
 
-## 12. A Suggested Learning Path
+## 13. A Suggested Learning Path
 
 A hands-on way to build up to this project, one small working program at a time:
 
@@ -836,7 +1010,7 @@ before combining them, exactly the way this document broke the problem down.
 
 ---
 
-## 13. One Paragraph Summary Feynman Style
+## 14. One Paragraph Summary Feynman Style
 
 - Sound is just numbers changing over time.
 - We grab those numbers from a microphone or speaker using a library that talks to the
@@ -849,6 +1023,9 @@ before combining them, exactly the way this document broke the problem down.
   version via the `openai` SDK) that has learned, from huge amounts of example speech,
   which patterns of sound correspond to which words.
 - It hands back plain text.
+- (Optionally) a tiny speech-detector (`silero-vad`) trims out the silence first, or — in
+  `--stream` mode — cuts the audio at natural pauses so each sentence is transcribed the
+  moment you finish saying it, instead of only at the very end.
 - We show that text nicely (`rich`) and ask if you want to keep the transcript and/or
   the audio, cleaning up everything temporary by default.
 - Nothing here is "magic" — it's four well-understood sub-problems (capture, control

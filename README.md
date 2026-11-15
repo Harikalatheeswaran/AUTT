@@ -40,8 +40,11 @@ uv run -m autt
 Start the app and follow the interactive flow:
 
 ```bash
-uv run -m autt -- --stop-key esc --max-seconds 360 --engine offline
+uv run -m autt --stop-key esc --max-seconds 360 --engine offline
 ```
+
+Do not put an extra `--` between `autt` and its options: `uv run -m autt` already
+forwards the remaining arguments to AUTT.
 
 On launch, AUTT shows a random ASCII-art banner (see `src/autt/banners.py`), then the
 Rich instructions panel, and waits for Enter before starting recording.
@@ -55,7 +58,7 @@ You can configure it with `--stop-key`.
 Example:
 
 ```bash
-uv run -m autt -- --stop-key q
+uv run -m autt --stop-key q
 ```
 
 Press the configured key while listening to stop immediately.
@@ -65,7 +68,7 @@ By design, recordings are capped at `360` seconds (6 minutes) by default.
 If you need longer sessions, override it with `--max-seconds`:
 
 ```bash
-uv run -m autt -- --max-seconds 1200
+uv run -m autt --max-seconds 1200
 ```
 
 If recording reaches the threshold, it stops automatically and begins transcription.
@@ -94,8 +97,8 @@ This menu is detected **dynamically** each time you run AUTT — it queries the 
 To skip the prompt (e.g. for scripting), pass `--source` explicitly to use the default device for that kind:
 
 ```bash
-uv run -m autt -- --source microphone
-uv run -m autt -- --source system
+uv run -m autt --source microphone
+uv run -m autt --source system
 ```
 
 System audio capture works out of the box on **Windows** (WASAPI loopback via the `soundcard` package). On Linux/macOS it depends on a monitor/virtual audio device being available and may not work.
@@ -104,13 +107,13 @@ System audio capture works out of the box on **Windows** (WASAPI loopback via th
 By default, AUTT runs **voice activity detection (VAD)** using [Silero VAD](https://github.com/snakers4/silero-vad): after recording, silent stretches are automatically trimmed out before transcription, so Whisper only processes actual speech (faster, and cleaner transcripts). Disable it with `--no-vad` to transcribe the full recording including pauses:
 
 ```bash
-uv run -m autt -- --no-vad
+uv run -m autt --no-vad
 ```
 
 **Live mode** transcribes each utterance as you pause, instead of once at the end. Pass `--stream`:
 
 ```bash
-uv run -m autt -- --stream
+uv run -m autt --stream
 ```
 
 In live mode, AUTT uses the same VAD to detect where each spoken phrase begins and ends, and shows the transcript growing in real time in a live panel. Combine it with `--source system` to live-caption a meeting or video.

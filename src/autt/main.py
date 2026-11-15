@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -152,7 +153,7 @@ def run_streaming(
     return wav_bytes, transcript_text
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Interactive transcription CLI with Rich UI.")
     parser.add_argument("--stop-key", default=DEFAULT_STOP_KEY, help="Key to stop recording (default: esc)")
     parser.add_argument(
@@ -187,7 +188,10 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Live mode: transcribe each utterance as you pause, instead of once at the end.",
     )
-    return parser.parse_args()
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] == "--":
+        arguments = arguments[1:]
+    return parser.parse_args(arguments)
 
 
 def main() -> int:

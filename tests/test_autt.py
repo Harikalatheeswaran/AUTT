@@ -11,7 +11,7 @@ if str(src_path) not in sys.path:
     sys.path.insert(0, str(src_path))
 
 from autt.audio import has_max_time_elapsed
-from autt.main import format_save_filename
+from autt.main import format_save_filename, parse_args
 from autt.vad import trim_silence
 
 
@@ -28,6 +28,11 @@ def test_has_max_time_elapsed_false():
 def test_has_max_time_elapsed_true():
     start_time = 0.0
     assert has_max_time_elapsed(start_time, 10, current_time=10.0)
+
+
+def test_parse_args_accepts_uv_argument_separator():
+    args = parse_args(["--", "--max-seconds", "1200"])
+    assert args.max_seconds == 1200
 
 
 def test_stop_event_can_be_set():

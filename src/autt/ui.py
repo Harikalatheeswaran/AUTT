@@ -14,6 +14,15 @@ if TYPE_CHECKING:
 console = Console()
 
 
+def message_box(text: str, title: str = "AUTT") -> None:
+    """A Windows error box: AUTT.exe has no terminal, so this is the only way it can explain a problem."""
+    import sys
+
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x10)  # 0x10 = MB_ICONERROR
+
 def banner_panel(banner_text: str) -> Panel:
     """Wrap a random ASCII-art banner (see banners.py) in an eye-catching panel.
 

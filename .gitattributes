@@ -1,0 +1,4 @@
+# Skill helper scripts are run by bash: keep LF endings even when core.autocrlf=true.
+.github/skills/**/scripts/* text eol=lf
+Agent/Skills/**/scripts/* text eol=lf
+*.sh text eol=lf

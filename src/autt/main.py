@@ -2,328 +2,282 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import subprocess
+import os
+import queue
 import sys
-import tempfile
 import threading
-import time
 from pathlib import Path
 
-from .audio import AudioDeviceOption, AudioError, list_audio_devices, record_audio
-from .banners import get_random_banner
-from .ffmpeg_support import ensure_ffmpeg_on_path
+from rich.live import Live
+from rich.panel import Panel
+from rich.text import Text
+
+from . import doctor, offline, paths
+from .audio import AudioDeviceOption, AudioError, list_audio_devices
+from .engines.base import EngineUnavailable
+from .engines import registry
 from .keyboard import KeyboardStopError, create_stop_listener
-from .streaming import stream_transcribe
-from .transcriber import Transcriber, TranscriptionError
-from .vad import VADError, trim_silence
-from .ui import (
-    audio_source_menu_panel,
-    banner_panel,
-    console,
-    error_panel,
-    live_transcript_panel,
-    render_instructions,
-    status_panel,
-    transcript_panel,
-    transcription_progress,
-)
+from .session import Event, TranscriptionSession
+from .sources import SoundcardSource
+from .ui import audio_source_menu_panel, console, message_box
+from .vad_onnx import VadUnavailable
 
-
-DEFAULT_STOP_KEY = "esc"
 DEFAULT_MAX_SECONDS = 360
-DEFAULT_ENGINE = "offline"
+DEFAULT_STOP_KEY = "esc"
+ENGINE_CHOICES = (
+    "parakeet",
+    "faster-whisper",
+    "openai-whisper",
+    "openai-api",
+    "offline",
+    "api",
+)
 
 
 def format_save_filename(timestamp: datetime.datetime) -> str:
     return timestamp.strftime("transcript-%Y%m%d-%H%M%S.txt")
 
 
-def format_audio_filename(timestamp: datetime.datetime, extension: str = "mp3") -> str:
-    return timestamp.strftime(f"AUTT_Audio_%Y%m%d-%H%M%S.{extension}")
-
-
-def stage_temp_audio(audio_folder: Path, wav_bytes: bytes, timestamp: datetime.datetime) -> Path:
-    """Temporarily persist the just-captured audio to the Audio/ folder.
-
-    This file is a safety-net copy of the recording (in case a crash happens
-    during transcription) and is deleted automatically unless the user later
-    chooses to save the recording explicitly.
-    """
-    audio_folder.mkdir(parents=True, exist_ok=True)
-    temp_path = audio_folder / f"{format_audio_filename(timestamp, 'wav')}.tmp"
-    temp_path.write_bytes(wav_bytes)
-    return temp_path
-
-
-def prompt_yes_no(prompt: str) -> bool:
-    response = console.input(f"{prompt} ").strip().lower()
-    return response in {"y", "yes"}
-
-
-def ffmpeg_available() -> bool:
-    return ensure_ffmpeg_on_path() is not None
-
-
-def save_audio_file(wav_bytes: bytes, audio_path: Path) -> Path:
-    if ffmpeg_available():
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp_file:
-            temp_file.write(wav_bytes)
-            temp_name = temp_file.name
-        try:
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-i",
-                    temp_name,
-                    "-codec:a",
-                    "libmp3lame",
-                    "-q:a",
-                    "4",
-                    str(audio_path),
-                ],
-                check=True,
-                capture_output=True,
-            )
-            return audio_path
-        except subprocess.CalledProcessError:
-            pass
-        finally:
-            try:
-                Path(temp_name).unlink()
-            except OSError:
-                pass
-
-    fallback_path = audio_path.with_suffix(".wav")
-    fallback_path.write_bytes(wav_bytes)
-    return fallback_path
-
-
-def countdown(seconds: int = 3) -> None:
-    for remaining in range(seconds, 0, -1):
-        console.print(f"Listening in {remaining}...", style="bold yellow")
-        time.sleep(1)
-
-
-def prompt_for_audio_device(devices: list[AudioDeviceOption]) -> AudioDeviceOption:
-    """Show a numbered menu of detected audio sources and return the chosen one."""
-    console.print(audio_source_menu_panel(devices))
-
-    while True:
-        choice = console.input("Enter option number: ").strip()
-        if choice.isdigit():
-            selected = int(choice)
-            if 1 <= selected <= len(devices):
-                return devices[selected - 1]
-        console.print("Invalid selection, please try again.", style="bold red")
-
-
-def run_streaming(
-    stop_event: threading.Event,
-    args: argparse.Namespace,
-    transcriber: Transcriber,
-    device_option: AudioDeviceOption | None,
-) -> tuple[bytes, str]:
-    """Drive stream_transcribe inside a live-updating Rich panel.
-
-    stream_transcribe calls the callbacks from this same thread, so updating
-    the Live display from them is single-threaded and safe.
-    """
-    from rich.live import Live
-
-    state = {"text": "", "status": "Listening..."}
-    with Live(live_transcript_panel("", state["status"]), console=console, refresh_per_second=8) as live:
-        def on_update(text: str) -> None:
-            state["text"] = text
-            live.update(live_transcript_panel(text, state["status"]))
-
-        def on_status(message: str) -> None:
-            state["status"] = message
-            live.update(live_transcript_panel(state["text"], message))
-
-        wav_bytes, transcript_text, _duration = stream_transcribe(
-            stop_event,
-            args.max_seconds,
-            transcriber,
-            source=args.source or "microphone",
-            device_option=device_option,
-            on_update=on_update,
-            on_status=on_status,
-        )
-    return wav_bytes, transcript_text
+def _positive_seconds(value: str) -> int:
+    try:
+        seconds = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive number of seconds") from exc
+    if seconds <= 0:
+        raise argparse.ArgumentTypeError("must be a positive number of seconds")
+    return seconds
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Interactive transcription CLI with Rich UI.")
-    parser.add_argument("--stop-key", default=DEFAULT_STOP_KEY, help="Key to stop recording (default: esc)")
-    parser.add_argument(
-        "--max-seconds",
-        type=int,
-        default=DEFAULT_MAX_SECONDS,
-        help="Maximum recording time in seconds before auto-stop.",
-    )
+    parser = argparse.ArgumentParser(description="AUTT: offline-first audio transcription.")
+    parser.add_argument("--cli", action="store_true", help="Run the Rich terminal interface instead of the GUI.")
     parser.add_argument(
         "--engine",
-        choices=["offline", "api"],
-        default=DEFAULT_ENGINE,
-        help="Transcription engine to use.",
+        type=registry.resolve_name,
+        choices=ENGINE_CHOICES[:4] + ("offline", "api"),
+        default=registry.DEFAULT_ENGINE,
+        help="Engine: parakeet (default), faster-whisper, openai-whisper, or openai-api; offline/api are aliases.",
     )
-    parser.add_argument("--model", help="Offline model name for transcription when using offline engine.")
+    parser.add_argument("--model", help="Downloaded model id; defaults to the selected engine's recommended model.")
+    parser.add_argument("--language", default="auto", help="Language hint such as en, ta or hi (default: auto).")
+    parser.add_argument("--source", choices=("microphone", "system"), help="Choose the device type without prompting.")
+    parser.add_argument("--device", help="Device number from the list, or the device id.")
+    parser.add_argument("--list-devices", action="store_true", help="List audio devices and exit (requires --cli).")
+    parser.add_argument("--stop-key", default=DEFAULT_STOP_KEY, help="Global key that stops recording (default: esc).")
     parser.add_argument(
-        "--source",
-        choices=["microphone", "system"],
-        default=None,
-        help=(
-            "Audio source: 'microphone' or 'system' (records system audio output, Windows only). "
-            "If omitted, you'll be prompted interactively to pick a detected device."
-        ),
-    )
-    parser.add_argument(
-        "--no-vad",
-        action="store_true",
-        help="Disable voice-activity detection (keep silent stretches instead of trimming them).",
-    )
-    parser.add_argument(
-        "--stream",
-        action="store_true",
-        help="Live mode: transcribe each utterance as you pause, instead of once at the end.",
+        "--max-seconds",
+        type=_positive_seconds,
+        default=DEFAULT_MAX_SECONDS,
+        help=f"Stop after this many seconds (default: {DEFAULT_MAX_SECONDS}).",
     )
     arguments = sys.argv[1:] if argv is None else argv
-    if arguments and arguments[0] == "--":
-        arguments = arguments[1:]
+    if "--" in arguments:
+        arguments = arguments[: arguments.index("--")] + arguments[arguments.index("--") + 1 :]
     return parser.parse_args(arguments)
 
 
-def main() -> int:
-    args = parse_args()
-    console.clear()
-    console.print(banner_panel(get_random_banner()))
+def _select_device(args: argparse.Namespace) -> AudioDeviceOption:
+    devices = list_audio_devices()
+    if args.source:
+        devices = [device for device in devices if device.kind == args.source]
+    if not devices:
+        wanted = args.source or "audio"
+        raise AudioError(f"No {wanted} devices were detected.")
 
-    device_option: AudioDeviceOption | None = None
-    if args.source is None:
-        try:
-            devices = list_audio_devices()
-        except AudioError as exc:
-            console.print(error_panel(str(exc)))
-            return 1
-        device_option = prompt_for_audio_device(devices)
-        source_label = device_option.display
-    else:
-        source_label = args.source
+    if args.device:
+        if args.device.isdigit():
+            index = int(args.device)
+            if 1 <= index <= len(devices):
+                return devices[index - 1]
+        else:
+            for device in devices:
+                if device.device_id == args.device:
+                    return device
+        raise AudioError(f"Device {args.device!r} is not in the available device list.")
 
-    instructions = render_instructions(
-        args.stop_key, args.max_seconds, args.engine, args.model, source_label
-    )
-    console.print(instructions)
-    console.print("Press Enter to begin recording.", style="bold green")
+    if args.source:
+        return next((device for device in devices if device.label.endswith("(default)")), devices[0])
+
+    console.print(audio_source_menu_panel(devices))
     try:
-        input()
-    except KeyboardInterrupt:
-        console.print(error_panel("Recording cancelled before start."))
-        return 0
+        choice = console.input("Enter option number: ").strip()
+    except EOFError as exc:
+        raise AudioError("Choose an audio device with --device, or run the CLI in an interactive terminal.") from exc
+    if choice.isdigit() and 1 <= int(choice) <= len(devices):
+        return devices[int(choice) - 1]
+    raise AudioError("Invalid audio device selection.")
 
-    stop_event = threading.Event()
+
+def _list_devices() -> int:
     try:
-        listener = create_stop_listener(args.stop_key, stop_event)
-        listener.start()
-    except KeyboardStopError as exc:
-        console.print(error_panel(str(exc)))
+        devices = list_audio_devices()
+    except AudioError as exc:
+        console.print(f"[bold red]Audio devices unavailable:[/] {exc}")
         return 1
+    console.print(audio_source_menu_panel(devices))
+    return 0
 
-    console.print(status_panel(False, "Waiting for countdown to finish."))
-    countdown(3)
-    start_time = time.monotonic()
-    console.print(status_panel(True, f"Listening now. Press {args.stop_key} to stop."))
 
-    transcriber = Transcriber(engine=args.engine, model=args.model)
-    transcript_text: str | None = None
+def _live_panel(final_text: str, partial_text: str, status: str) -> Panel:
+    body = Text()
+    body.append(f"{status}\n\n", style="bold green")
+    body.append(final_text)
+    if partial_text:
+        if final_text:
+            body.append(" ")
+        body.append(partial_text, style="dim")
+    if not final_text and not partial_text:
+        body.append("Waiting for speech...", style="italic grey50")
+    return Panel(body, title="Live transcription", border_style="cyan")
 
-    if args.stream:
-        try:
-            wav_bytes, transcript_text = run_streaming(stop_event, args, transcriber, device_option)
-        except (AudioError, VADError) as exc:
-            console.print(error_panel(str(exc)))
-            return 1
-        finally:
-            listener.stop()
-        stop_message = "Recording finished."
-    else:
-        try:
-            wav_bytes, duration = record_audio(
-                stop_event,
-                args.max_seconds,
-                source=args.source or "microphone",
-                device_option=device_option,
-            )
-            stopped_by_max = duration >= args.max_seconds
-        except AudioError as exc:
-            console.print(error_panel(str(exc)))
-            return 1
-        finally:
-            listener.stop()
 
-        stop_message = "Maximum time reached." if stopped_by_max else "Stopped by user."
-        console.print(status_panel(False, stop_message))
+def run_cli(args: argparse.Namespace) -> int:
+    if args.list_devices:
+        return _list_devices()
 
-        if not args.no_vad:
-            try:
-                wav_bytes = trim_silence(wav_bytes)
-            except VADError as exc:
-                console.print(
-                    f"Voice-activity detection unavailable ({exc}); using full recording.",
-                    style="dim",
-                )
-
-    audio_folder = Path("Audio")
-    recording_timestamp = datetime.datetime.now()
-    temp_audio_path = stage_temp_audio(audio_folder, wav_bytes, recording_timestamp)
-    console.print(
-        f"Audio temporarily stored at {temp_audio_path} (auto-deleted unless you choose to save it).",
-        style="dim",
-    )
-
+    engine = None
+    listener = None
+    listener_started = False
+    session = None
+    session_started = False
     try:
-        if transcript_text is None:
-            try:
-                with transcription_progress() as progress:
-                    task = progress.add_task("Transcribing audio now...", total=None)
-                    transcript_text = transcriber.transcribe(wav_bytes)
-                    progress.update(task, completed=True)
-            except TranscriptionError as exc:
-                console.print(error_panel(str(exc)))
+        device = _select_device(args)
+        if args.engine == "openai-api":
+            console.print(
+                "[bold yellow]Online engine:[/] your audio will be sent to OpenAI for transcription."
+            )
+            if console.input("Type SEND to confirm, or anything else to cancel: ").strip().casefold() != "send":
+                console.print("Online transcription cancelled.")
                 return 1
 
-        console.print(status_panel(False, stop_message))
-        console.print()
-        console.print()
-        console.print()
-        console.print(transcript_panel(transcript_text))
+        engine = registry.get_engine(args.engine, model_id=args.model)
+        if args.engine == "openai-api":
+            engine.confirm_online()
+        with console.status(f"Loading {args.engine}..."):
+            engine.load()
 
-        if prompt_yes_no("Save transcript? (y/n)"):
-            filename = format_save_filename(datetime.datetime.now())
-            path = Path(filename)
-            path.write_text(transcript_text, encoding="utf-8")
-            console.print(f"Saved transcript to {path}", style="bold green")
-        else:
-            console.print("Transcript not saved.", style="bold yellow")
+        console.print(f"Mode: {'ONLINE' if args.engine == 'openai-api' else 'OFFLINE'}")
+        console.print(f"Audio source: {device.display}")
+        console.print(f"Press Enter to start; press {args.stop_key} to stop.")
+        console.input()
 
-        if prompt_yes_no("Save audio recording? (y/n)"):
-            audio_filename = format_audio_filename(recording_timestamp, "mp3")
-            audio_path = audio_folder / audio_filename
-            saved_path = save_audio_file(wav_bytes, audio_path)
-            console.print(f"Saved audio to {saved_path}", style="bold green")
-            if saved_path.suffix == ".wav":
-                console.print(
-                    "ffmpeg is not available, so audio was saved as WAV instead of MP3.",
-                    style="yellow",
-                )
-        else:
-            console.print("Audio recording discarded (temporary file removed).", style="bold yellow")
+        events: queue.Queue[Event] = queue.Queue()
+        stopped = threading.Event()
 
-        return 0
+        def on_event(event: Event) -> None:
+            events.put(event)
+            if event.kind == "stopped":
+                stopped.set()
+
+        session = TranscriptionSession(
+            SoundcardSource(device),
+            engine,
+            None if args.language.casefold() == "auto" else args.language,
+            on_event,
+            max_seconds=args.max_seconds,
+        )
+        stop_requested = threading.Event()
+        listener = create_stop_listener(args.stop_key, stop_requested)
+        session.start()
+        session_started = True
+        listener.start()
+        listener_started = True
+
+        final_text = ""
+        partial_text = ""
+        status = "Listening..."
+        errors: list[str] = []
+        with Live(_live_panel(final_text, partial_text, status), console=console, refresh_per_second=10) as live:
+            while not stopped.is_set() and not stop_requested.wait(0.05):
+                while True:
+                    try:
+                        event = events.get_nowait()
+                    except queue.Empty:
+                        break
+                    if event.kind == "partial":
+                        partial_text = event.text
+                    elif event.kind == "final":
+                        if event.text:
+                            final_text = f"{final_text} {event.text}".strip()
+                        partial_text = ""
+                    elif event.kind == "error":
+                        errors.append(event.text)
+                    elif event.kind == "status":
+                        status = event.text
+                    live.update(_live_panel(final_text, partial_text, status))
+
+            transcript = session.stop()
+            session_started = False
+            while True:
+                try:
+                    event = events.get_nowait()
+                except queue.Empty:
+                    break
+                if event.kind == "error":
+                    errors.append(event.text)
+            live.update(_live_panel(transcript, "", "Stopped"))
+
+        for error in errors:
+            console.print(f"[bold red]Error:[/] {error}")
+        console.print(Panel(transcript or "[dim]No speech was detected.[/]", title="Transcript"))
+        return 1 if errors else 0
+    except (AudioError, EngineUnavailable, KeyboardStopError, VadUnavailable) as exc:
+        console.print(f"[bold red]AUTT:[/] {exc}")
+        return 1
+    except KeyboardInterrupt:
+        if session is not None and session_started:
+            session.stop()
+            session_started = False
+        console.print("\nRecording interrupted.")
+        return 130
     finally:
-        if temp_audio_path.exists():
-            try:
-                temp_audio_path.unlink()
-            except OSError:
-                pass
+        if session is not None and session_started:
+            session.stop()
+        if listener is not None and listener_started:
+            listener.stop()
+        if engine is not None:
+            engine.close()
+
+
+def _run_gui() -> int:
+    from .gui.app import run
+
+    return run()
+
+
+def _is_cli_exe() -> bool:
+    """autt-cli.exe, the terminal program of a packaged build, starts the terminal interface by default."""
+    return paths.is_frozen() and Path(sys.executable).stem.lower() == "autt-cli"
+
+
+def main(argv: list[str] | None = None) -> int:
+    # AUTT.exe is built without a console, so Python starts with nowhere to print. Give it a sink, so a stray
+    # print cannot crash the window.
+    windowed = sys.stdout is None
+    if windowed:
+        sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="backslashreplace")
+    # Offline by default: only an action the user approved (a model download, the online engine) may connect.
+    offline.enforce()
+    arguments = sys.argv[1:] if argv is None else argv
+    if windowed and (arguments[:1] in (["setup"], ["doctor"]) or "--cli" in arguments):
+        message_box("AUTT.exe only opens the window. For the terminal interface, setup and doctor, "
+                    "run autt-cli.exe from the same folder in a terminal.")
+        return 2
+    if arguments and arguments[0] == "setup":
+        from . import setup_cmd
+
+        return setup_cmd.run(arguments[1:])
+    if arguments and arguments[0] == "doctor":
+        return doctor.run(arguments[1:])
+    args = parse_args(arguments)
+    if _is_cli_exe():
+        args.cli = True
+    return run_cli(args) if args.cli else _run_gui()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

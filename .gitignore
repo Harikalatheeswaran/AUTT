@@ -18,3 +18,6 @@ wheels/
 
 # Recorded audio output
 Audio/
+
+# Standalone app builds (scripts\build.py). Too large for git: share a zip as a GitHub Release instead.
+Builds/

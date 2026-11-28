@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Only files from AUTT itself may load. 'unsafe-eval' is required by pywebview's bridge, which builds
+       window.pywebview.api with new Function(); nothing in this page evaluates strings. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AUTT</title>
+  <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <span class="wordmark">AUTT</span>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button class="tab" role="tab" id="tab-transcribe" aria-controls="panel-transcribe" aria-selected="true">Transcribe</button>
+      <button class="tab" role="tab" id="tab-languages" aria-controls="panel-languages" aria-selected="false" tabindex="-1">Languages</button>
+      <button class="tab" role="tab" id="tab-info" aria-controls="panel-info" aria-selected="false" tabindex="-1">Info</button>
+      <button class="tab" role="tab" id="tab-docs" aria-controls="panel-docs" aria-selected="false" tabindex="-1">Docs</button>
+      <button class="tab" role="tab" id="tab-about" aria-controls="panel-about" aria-selected="false" tabindex="-1">About</button>
+    </nav>
+    <div class="bar-end">
+      <span id="mode" class="mode offline"><span class="dot" aria-hidden="true"></span><span id="mode-text">Offline</span></span>
+      <label class="theme-pick">
+        <span class="sr-only">Theme</span>
+        <span class="select">
+          <select id="theme">
+            <option value="light">Light</option>
+            <option value="dark" selected>Dark</option>
+            <option value="joker">Joker</option>
+          </select>
+        </span>
+      </label>
+      <!-- Shown only when AUTT runs from its source folder: a packaged app cannot build itself. -->
+      <div id="options-wrap" class="menu-wrap" hidden>
+        <button id="options" class="btn icon" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="options-menu" aria-label="More options" title="More options">&#x22EF;</button>
+        <div id="options-menu" class="menu" role="menu" aria-labelledby="options" hidden>
+          <button id="menu-build" class="menu-item" type="button" role="menuitem">Build app&hellip;</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section id="panel-transcribe" class="panel transcribe" role="tabpanel" aria-labelledby="tab-transcribe">
+      <aside class="rail">
+        <div class="deck">
+          <button id="record" class="record is-loading" type="button" aria-pressed="false" aria-label="Start recording" disabled>
+            <span class="halo" aria-hidden="true"></span>
+            <span class="glyph" aria-hidden="true"></span>
+          </button>
+          <p id="status" class="status" role="status" aria-live="polite">Starting AUTT...</p>
+          <p id="timer" class="timer" aria-label="Recording time">00:00</p>
+        </div>
+
+        <div class="field">
+          <label for="device">Input</label>
+          <div class="row">
+            <span class="select"><select id="device"></select></span>
+            <button id="refresh" class="btn icon" type="button" aria-label="Look for inputs again" title="Look for inputs again">&#x21bb;</button>
+          </div>
+          <p id="device-note" class="note"></p>
+        </div>
+
+        <div class="field">
+          <label for="engine">Engine</label>
+          <span class="select"><select id="engine"></select></span>
+          <p id="engine-note" class="note"></p>
+        </div>
+
+        <div class="field">
+          <label for="language">Language</label>
+          <span class="select"><select id="language"></select></span>
+          <p id="language-note" class="note"></p>
+        </div>
+      </aside>
+
+      <article class="sheet" aria-label="Transcript">
+        <div class="sheet-head">
+          <p id="count" class="count">No words yet</p>
+          <div class="actions">
+            <button id="copy" class="btn primary" type="button" disabled>Copy all</button>
+            <button id="save-text" class="btn" type="button" disabled>Save transcript</button>
+            <button id="save-audio" class="btn" type="button" disabled>Save audio (WAV)</button>
+          </div>
+        </div>
+
+        <div id="gate" class="gate" hidden>
+          <h2 id="gate-title"></h2>
+          <p id="gate-text"></p>
+          <div id="gate-command" class="command" hidden>
+            <code id="gate-command-text"></code>
+            <button id="gate-copy-command" class="btn" type="button">Copy command</button>
+          </div>
+          <button id="gate-download" class="btn primary" type="button" hidden></button>
+          <div id="gate-progress" class="progress" hidden>
+            <progress id="gate-bar" max="1" value="0"></progress>
+            <p id="gate-progress-text" class="note"></p>
+          </div>
+        </div>
+
+        <div id="transcript" class="transcript" tabindex="0">
+          <p id="placeholder" class="placeholder">Press the green button and start talking. Your words appear here as you speak, in grey at first, then locked in when you pause.</p>
+          <p id="flow" class="flow"></p>
+        </div>
+      </article>
+    </section>
+
+    <section id="panel-languages" class="panel page" role="tabpanel" aria-labelledby="tab-languages" hidden>
+      <h2>Which engine for which language</h2>
+      <p class="lead">Every engine below runs on this PC, except the OpenAI API. Parakeet V3 is the fastest and covers 25 European languages, English included. For Tamil, Hindi and the other Whisper languages, pick faster-whisper.</p>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead><tr><th scope="col">Engine</th><th scope="col">Languages</th><th scope="col">Speed on this PC</th><th scope="col">Disk space</th><th scope="col">Internet</th></tr></thead>
+          <tbody id="engine-table"></tbody>
+        </table>
+      </div>
+      <p class="lead">Tip for Whisper engines: choose your language in the Language list. Whisper then skips its language guess on every update. In our tests that made faster-whisper 34 to 52 percent faster. Parakeet always works out the language by itself.</p>
+
+      <h3>Find a language</h3>
+      <label class="search">
+        <span class="sr-only">Find a language</span>
+        <input id="language-search" type="search" placeholder="Type a language, for example Tamil" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="table-wrap">
+        <table class="grid compact">
+          <thead><tr><th scope="col">Language</th><th scope="col">Code</th><th scope="col">Parakeet V3</th><th scope="col">faster-whisper</th><th scope="col">openai-whisper</th><th scope="col">OpenAI API</th></tr></thead>
+          <tbody id="language-table"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="panel-info" class="panel page" role="tabpanel" aria-labelledby="tab-info" hidden>
+      <h2>What AUTT keeps on this PC</h2>
+      <p class="lead">AUTT is offline by default. Model downloads and optional build setup can use the internet when you request them. The OpenAI API sends audio online only after you confirm it. Optional parts are marked, together with the disk space they take.</p>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead><tr><th scope="col">Part</th><th scope="col">Needed?</th><th scope="col">Size</th><th scope="col">Internet</th><th scope="col">Status</th></tr></thead>
+          <tbody id="component-table"></tbody>
+        </table>
+      </div>
+      <div class="row gap">
+        <button id="open-models" class="btn" type="button">Open the models folder</button>
+        <button id="open-audio" class="btn" type="button">Open the Audio folder</button>
+      </div>
+    </section>
+
+    <section id="panel-docs" class="panel page" role="tabpanel" aria-labelledby="tab-docs" hidden>
+      <h2>Learn how AUTT works</h2>
+      <p class="lead">From sound to sentences, on your own computer. This guide is built into the app and works offline.</p>
+      <nav class="docs-nav" aria-label="In this guide">
+        <a href="#docs-start">Quick start</a>
+        <a href="#docs-flow">How it works</a>
+        <a href="#docs-models">Engines &amp; models</a>
+        <a href="#docs-files">Your files</a>
+        <a href="#docs-privacy">Privacy</a>
+        <a href="#docs-help">Troubleshooting</a>
+      </nav>
+
+      <section id="docs-start" class="docs-section" aria-labelledby="docs-start-title">
+        <h3 id="docs-start-title">Your first recording</h3>
+        <ol class="docs-steps">
+          <li>Choose a microphone, or a speaker to capture what your PC plays.</li>
+          <li>Choose an engine. If its model is missing, press <strong>Download</strong> and wait for it to become ready.</li>
+          <li>Press the green play button. A red square means recording is active. Grey text is a draft; it becomes final when you pause.</li>
+          <li>Press the red square to stop and finish the last sentence. Then copy everything, save a text file, or save the recording as a WAV file.</li>
+        </ol>
+        <p class="note">Audio is not saved automatically. Choosing Don't save still lets you save it until you start another recording or close AUTT. The window has a one-hour safety limit per recording.</p>
+        <button class="btn" type="button" data-tab="tab-transcribe">Go to Transcribe</button>
+      </section>
+
+      <section id="docs-flow" class="docs-section" aria-labelledby="docs-flow-title">
+        <h3 id="docs-flow-title">How sound becomes text</h3>
+        <p>A microphone turns changing air pressure into a stream of numbers. A speech model learns patterns that connect those numbers to words. AUTT connects the two without sending your recording to a server when you use a local engine.</p>
+        <ol class="pipeline" aria-label="Audio-to-text pipeline">
+          <li><strong>1. Capture</strong><span>Collect small chunks of audio from your chosen input.</span></li>
+          <li><strong>2. Detect speech</strong><span>A small voice detector separates speech from pauses.</span></li>
+          <li><strong>3. Recognize</strong><span>The selected engine turns the current speech into words.</span></li>
+          <li><strong>4. Show text</strong><span>Update the grey draft, then lock it in when the sentence ends.</span></li>
+        </ol>
+        <details>
+          <summary>Why recording does not wait for transcription</summary>
+          <p>Imagine a recorder and a typist working together. The recorder keeps collecting sound while the typist works on earlier speech. In Python these are separate threads, with a queue passing audio between them. A slow model can delay the text without making the recorder wait for each transcription.</p>
+          <p>Stop ends capture and lets the worker finish the remaining audio. That is why the final text can arrive a little after you press Stop.</p>
+        </details>
+        <details>
+          <summary>What pywebview does</summary>
+          <p>HTML and CSS draw the controls. JavaScript responds to clicks. pywebview displays that page using Windows WebView2 and provides a bridge to Python. A click asks Python to start recording; Python sends progress and text back to the page.</p>
+          <p>The page is served from this PC, not a website on the internet. Python loads an available local model in the background when AUTT opens.</p>
+        </details>
+      </section>
+
+      <section id="docs-models" class="docs-section" aria-labelledby="docs-models-title">
+        <h3 id="docs-models-title">An engine is the worker; a model is its learned knowledge</h3>
+        <ul class="docs-steps">
+          <li><strong>Parakeet V3:</strong> the default local engine, for English and other supported European languages.</li>
+          <li><strong>faster-whisper:</strong> local recognition for more languages, including Tamil and Hindi. Giving it a language hint avoids the language-guessing step.</li>
+          <li><strong>openai-whisper:</strong> an optional local fallback that needs the larger torch libraries plus a model.</li>
+          <li><strong>OpenAI API:</strong> an optional online engine. It needs your API key and explicit confirmation before sending audio.</li>
+        </ul>
+        <p>Installing AUTT does not download speech models. You choose those in the app. Once a local model is downloaded, it can be reused without downloading it for every recording.</p>
+        <div class="row gap">
+          <button class="btn" type="button" data-tab="tab-languages">Compare languages</button>
+          <button class="btn" type="button" data-tab="tab-info">Manage models in Info</button>
+        </div>
+      </section>
+
+      <section id="docs-files" class="docs-section" aria-labelledby="docs-files-title">
+        <h3 id="docs-files-title">Where your files go</h3>
+        <p>These are short AUTT-relative labels, not full disk addresses. The location note distinguishes the project, the packaged app and your user app data. A custom location shows only the file or folder name. <strong>Open</strong> always uses the actual configured folder on this computer.</p>
+        <dl id="docs-paths" class="facts"></dl>
+        <p class="note">Advanced: AUTT_DATA_DIR, AUTT_MODELS_DIR and AUTT_AUDIO_DIR can choose other storage locations. Restart AUTT after changing these environment variables. A packaged app uses a complete bundled model first, if one was included.</p>
+        <details>
+          <summary>What a standalone build contains</summary>
+          <p>The source app's More options menu can build two programs: AUTT.exe for the window and autt-cli.exe for the terminal. Keep both beside their _internal folder. Models and torch are optional, and the dialog updates its size estimate as you select them.</p>
+          <p>Python and the libraries are included, so the recipient does not need Python or uv. The window still needs WebView2. Builds are Windows-only for now.</p>
+        </details>
+      </section>
+
+      <section id="docs-privacy" class="docs-section" aria-labelledby="docs-privacy-title">
+        <h3 id="docs-privacy-title">Offline by default, online only when you choose it</h3>
+        <p>Parakeet and both Whisper engines process audio locally. Model downloads and build dependency installation can use the internet after you request them. The OpenAI API is different: it uploads audio after your confirmation, and AUTT does not remember it as your default engine.</p>
+        <p>AUTT blocks its own Python network connections by default, except local connections needed by the window. WebView2 is a separate Windows component; its background network behavior also depends on Windows settings. This is not a promise that every Windows process is offline.</p>
+      </section>
+
+      <section id="docs-help" class="docs-section" aria-labelledby="docs-help-title">
+        <h3 id="docs-help-title">Check the setup with doctor</h3>
+        <p>Run this in a terminal. It checks packages, WebView2, Windows microphone settings, detected inputs and downloaded models without recording audio.</p>
+        <div class="command">
+          <code id="docs-doctor-command"></code>
+          <button id="docs-copy-doctor" class="btn" type="button">Copy command</button>
+        </div>
+        <ul class="docs-steps">
+          <li><strong>Play is disabled:</strong> wait for loading or download the selected model.</li>
+          <li><strong>No words appear:</strong> check the Input selection and Windows microphone permissions.</li>
+          <li><strong>Text arrives late:</strong> try Parakeet for a supported language. Speed depends on the model, audio and available processor time.</li>
+          <li><strong>Some models say missing:</strong> unused models are optional. You do not need to download them all.</li>
+        </ul>
+      </section>
+    </section>
+
+    <section id="panel-about" class="panel page" role="tabpanel" aria-labelledby="tab-about" hidden>
+      <h2>About AUTT</h2>
+      <p class="lead">AUTT turns speech into text on your own computer. Your audio and your words stay on this PC unless you choose the OpenAI API engine.</p>
+      <dl id="about-list" class="facts"></dl>
+      <p class="note">Paths are shortened to AUTT-relative labels. The location note shows where each is stored; Open uses the actual folder on this PC.</p>
+      <h3>Built with</h3>
+      <ul id="credits" class="credits"></ul>
+    </section>
+  </main>
+
+  <dialog id="dlg-save-audio" aria-labelledby="dlg-save-audio-title">
+    <h2 id="dlg-save-audio-title">Save this recording?</h2>
+    <p id="dlg-save-audio-text"></p>
+    <p class="note">If you choose Don't save, the Save audio button still works until you start a new recording.</p>
+    <div class="dialog-actions">
+      <button class="btn" type="button" data-close="discard">Don't save</button>
+      <button class="btn primary" type="button" data-close="save">Save audio</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-online" aria-labelledby="dlg-online-title">
+    <h2 id="dlg-online-title">Send your audio to OpenAI?</h2>
+    <p>The OpenAI API engine uploads every recording to OpenAI to turn it into text. Everything else in AUTT stays on this PC.</p>
+    <p class="note">It needs the OPENAI_API_KEY environment variable. AUTT will not remember this engine as your default, so it asks again next time.</p>
+    <div class="dialog-actions">
+      <button class="btn" type="button" data-close="stay" autofocus>Stay offline</button>
+      <button class="btn danger" type="button" data-close="send">Send audio to OpenAI</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-install" aria-labelledby="dlg-install-title">
+    <h2 id="dlg-install-title"></h2>
+    <p id="dlg-install-text"></p>
+    <div id="dlg-install-command" class="command" hidden>
+      <code id="dlg-install-command-text"></code>
+      <button id="dlg-install-copy" class="btn" type="button">Copy command</button>
+    </div>
+    <p id="dlg-install-note" class="note">Close AUTT, run the command in the AUTT folder, then start AUTT again.</p>
+    <div class="dialog-actions">
+      <button class="btn primary" type="button" data-close="ok">OK</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-build" class="wide" aria-labelledby="dlg-build-title">
+    <h2 id="dlg-build-title">Build AUTT as an app</h2>
+    <p>Makes <strong>AUTT.exe</strong> (the window) and <strong>autt-cli.exe</strong> (the terminal). They run on Windows without Python or uv, so you can zip the folder and share it.</p>
+    <fieldset id="build-form" class="choices-wrap">
+      <div class="choices">
+        <p class="legend">Models to put inside the app</p>
+        <div id="build-models"></div>
+        <p class="note">A model you leave out is downloaded by the app the first time it is needed.</p>
+      </div>
+      <div class="choices">
+        <p class="legend">Optional engine</p>
+        <label class="check">
+          <input id="build-torch" type="checkbox">
+          <span>openai-whisper with torch<span id="build-torch-note" class="sub"></span></span>
+        </label>
+      </div>
+      <div class="choices">
+        <p class="legend">Icon (optional)</p>
+        <div class="row wrap">
+          <button id="build-icon-pick" class="btn" type="button">Choose a picture&hellip;</button>
+          <span id="build-icon-name" class="icon-name">AUTT's default icon</span>
+          <button id="build-icon-clear" class="btn" type="button" hidden>Remove</button>
+        </div>
+        <p class="note">A .png, .jpg, .jpeg or .ico file. A square picture of 256 &times; 256 pixels or more looks best.</p>
+      </div>
+    </fieldset>
+    <dl id="build-sizes" class="sizes"></dl>
+    <p id="build-internet" class="note"></p>
+    <p id="build-where" class="note"></p>
+    <p id="build-status" class="build-status" role="status" aria-live="polite"></p>
+    <pre id="build-log" class="log" tabindex="0" aria-label="Build messages" hidden></pre>
+    <p id="build-error" class="note is-error"></p>
+    <div class="dialog-actions">
+      <button id="build-open" class="btn" type="button" hidden>Open folder</button>
+      <button id="build-cancel" class="btn danger" type="button" hidden>Stop build</button>
+      <button class="btn" type="button" data-close="close">Close</button>
+      <button id="build-start" class="btn primary" type="button">Build</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button id="toast-action" class="toast-action" type="button" hidden></button>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

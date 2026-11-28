@@ -1,4 +1,4 @@
-# AUTT — Audio To Text
+# AUTT : `AU`dio `T`o `T`ext
 
 **Version 3.0.0.** AUTT is a Windows-first, offline-by-default transcription app. It captures microphone or
 speaker audio, shows the text live while you talk, and runs speech recognition on this
@@ -60,10 +60,10 @@ uv run autt
    If the chosen model is not downloaded yet, the window offers a
    **Download** button. Offline transcription needs no internet after that download;
    the optional OpenAI API engine sends audio online only after confirmation.
-2. Press the round green **▶** button. It turns into a red **■** and the timer runs.
+2. Press the round green **▶️** button. It turns into a red **🟥** and the timer runs.
 3. Talk. Text appears within about a second: grey while AUTT is still listening to that
    sentence, normal once you pause and it is final.
-4. Press **■** to stop. AUTT asks whether to save the recording (WAV, in the `Audio`
+4. Press **🟥** to stop. AUTT asks whether to save the recording (WAV, in the `Audio`
    folder). Then **Copy all**, **Save transcript** and **Save audio (WAV)** are ready.
 
 Other parts of the window:

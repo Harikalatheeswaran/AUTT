@@ -32,6 +32,7 @@ Licences and exact upstream commits: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICE
 | [finishing-a-development-branch](finishing-a-development-branch/SKILL.md) | Decide merge / PR / keep / discard after tests pass. | End of each phase. |
 | [frontend-design](frontend-design/SKILL.md) | Make intentional visual choices, not template defaults. | The pywebview UI and its 3 themes. |
 | [autt-docs-writing](autt-docs-writing/SKILL.md) | **AUTT's own skill.** First principles + Feynman + diagrams, with measured numbers only. | Every page of `Docs/` and the README. |
+| [autt-project-learnings](autt-project-learnings/SKILL.md) | **AUTT's own skill.** Project decisions and lessons from building and debugging the app. | Audio, privacy, the Windows GUI and builds. |
 
 ### How they chain together
 

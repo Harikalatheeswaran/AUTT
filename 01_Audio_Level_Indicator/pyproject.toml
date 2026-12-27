@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "level-meter"
+version = "0.1.0"
+description = "A one-line, colour-coded loudness meter for any microphone or speaker, in a Rich terminal."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rich",
+    "numpy",
+    "soundcard>=0.4.6",
+]
+
+[project.scripts]
+level-meter = "level_meter.app:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

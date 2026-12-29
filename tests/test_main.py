@@ -5,7 +5,7 @@ from importlib import import_module
 
 import pytest
 
-from autt import doctor, setup_cmd
+from autt import app_build, doctor, setup_cmd
 from autt.audio import AudioDeviceOption
 from autt.session import Event
 
@@ -72,7 +72,16 @@ def test_setup_and_doctor_subcommands_dispatch_without_parsing_cli_flags(monkeyp
     assert main.main(["doctor", "--help"]) == 21
 
 
-@pytest.mark.parametrize("argv", [["doctor"], ["setup"], ["--cli"]])
+def test_rebuild_goes_to_the_app_build_with_its_options_and_opens_no_window(monkeypatch):
+    calls = []
+    monkeypatch.setattr(app_build, "main", lambda argv: calls.append(argv) or 9)
+    monkeypatch.setattr(main, "_run_gui", lambda: pytest.fail("--rebuild opened the window"))
+
+    assert main.main(["--rebuild", "--icon", "logo.png"]) == 9
+    assert calls == [["--rebuild", "--prepare", "--icon", "logo.png"]]
+
+
+@pytest.mark.parametrize("argv", [["doctor"], ["setup"], ["--cli"], ["--rebuild"]])
 def test_the_packaged_window_sends_terminal_commands_to_autt_cli_exe(monkeypatch, argv):
     shown = []
     monkeypatch.setattr(sys, "stdout", None)  # how Windows starts a program built without a console

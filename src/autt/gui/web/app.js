@@ -22,7 +22,7 @@
     engine: $("engine"), engineNote: $("engine-note"),
     language: $("language"), languageNote: $("language-note"),
     theme: $("theme"), mode: $("mode"), modeText: $("mode-text"),
-    count: $("count"), copy: $("copy"), saveText: $("save-text"), saveAudio: $("save-audio"),
+    count: $("count"), copy: $("copy"), saveText: $("save-text"), saveAudio: $("save-audio"), clear: $("clear"),
     transcript: $("transcript"), flow: $("flow"), placeholder: $("placeholder"),
     gate: $("gate"), gateTitle: $("gate-title"), gateText: $("gate-text"),
     gateCommand: $("gate-command"), gateCommandText: $("gate-command-text"), gateCopyCommand: $("gate-copy-command"),
@@ -285,6 +285,7 @@
       return;
     }
     clearTranscript();
+    hideToast(); // an Undo still on screen would mix the old text into this recording
     state.phase = "recording";
     state.errors = 0;
     state.hasAudio = false;
@@ -447,6 +448,7 @@
     const hasText = Boolean(state.transcript.trim());
     ui.copy.disabled = !(idle && hasText);
     ui.saveText.disabled = !(idle && hasText);
+    ui.clear.disabled = !(idle && hasText);
     ui.saveAudio.disabled = !(idle && state.hasAudio);
     ui.saveAudio.textContent = state.audioSaved ? "Audio saved" : "Save audio (WAV)";
   }
@@ -460,6 +462,27 @@
     }
     flashLabel(ui.copy, "Copied");
     toast(`Copied ${plural(wordCount(state.transcript), "word")} to the clipboard.`);
+  }
+
+  // Empties the text only: the recording stays, so Save audio still works.
+  function clearText() {
+    const before = {
+      segments: Array.from(state.segments), text: state.transcript,
+      timer: ui.timer.textContent, status: ui.status.textContent, isError: ui.status.classList.contains("is-error"),
+    };
+    clearTranscript();
+    ui.timer.textContent = clock(0);
+    setStatus(engineStatusText(state.engineState), ["needs-install", "unavailable", "error"].includes(state.engineState.state));
+    ui.transcript.focus(); // the button is disabled now, so keyboard focus needs a new home
+    toast("Text cleared.", { action: { label: "Undo", run: () => {
+      state.segments = new Map(before.segments);
+      state.transcript = before.text;
+      ui.flow.replaceChildren(...before.segments.map(([, seg]) => seg.el));
+      refreshTranscript();
+      if (state.phase !== "idle") return;
+      ui.timer.textContent = before.timer;
+      setStatus(before.status, before.isError);
+    } } });
   }
 
   async function saveTranscript() {
@@ -576,7 +599,7 @@
     for (const kind of ["microphone", "system"]) {
       const items = state.devices.filter((d) => d.kind === kind);
       if (!items.length) continue;
-      groups.push(el("optgroup", { label: KIND_LABEL[kind] },
+      groups.push(el("optgroup", { label: KIND_LABEL[kind], class: `kind-${kind}` },
         ...items.map((d) => option(d.id, d.default ? `${d.label} (default)` : d.label))));
     }
     ui.device.replaceChildren(...groups);
@@ -1027,6 +1050,7 @@
     ui.copy.addEventListener("click", copyAll);
     ui.saveText.addEventListener("click", saveTranscript);
     ui.saveAudio.addEventListener("click", saveAudio);
+    ui.clear.addEventListener("click", clearText);
     ui.engine.addEventListener("change", onEngineChange);
     ui.language.addEventListener("change", onLanguageChange);
     ui.device.addEventListener("change", onDeviceChange);

@@ -110,6 +110,10 @@ select, input[type="search"] {
 input[type="search"] { padding-right: 10px; }
 select:disabled { opacity: 0.55; cursor: not-allowed; }
 select option, select optgroup { background: var(--surface); color: var(--text); }
+select optgroup { font-weight: 700; }
+select optgroup option { font-weight: 400; }
+select optgroup.kind-microphone { color: var(--mic); }
+select optgroup.kind-system { color: var(--speaker); }
 
 .btn {
   background: transparent;

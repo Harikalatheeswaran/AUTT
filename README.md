@@ -65,6 +65,8 @@ uv run autt
    sentence, normal once you pause and it is final.
 4. Press **🟥** to stop. AUTT asks whether to save the recording (WAV, in the `Audio`
    folder). Then **Copy all**, **Save transcript** and **Save audio (WAV)** are ready.
+5. Optional: press **Clear** to empty the text. **Undo** brings it back for a few seconds, and
+   the recording is kept. Starting a new recording also clears the old text.
 
 Other parts of the window:
 
@@ -202,6 +204,26 @@ Run these from the AUTT source folder. The first build downloads PyInstaller and
 once, into the `build` dependency group in `pyproject.toml`. Plain `uv sync` never
 installs them.
 
+### Rebuild with one command
+
+```powershell
+uv run autt --rebuild
+```
+
+This deletes the previous build in `Builds\AUTT`, if there is one, and builds a new one. Use it
+after you change or update AUTT. It installs the build tools by itself the first time, and it
+takes the same options as the script below:
+
+```powershell
+uv run autt --rebuild --icon .\logo.png --model parakeet-v3-int8
+uv run autt --rebuild --help
+```
+
+- Options are not remembered: give `--icon` and `--model` again if the old build had them.
+- The old build is deleted only when the new one is ready to be packed. If AUTT is still
+  running from that folder, nothing is deleted and it asks you to close it.
+- Your recordings, settings and downloaded models are kept; they live outside `Builds\`.
+
 ### Default build
 
 ```powershell
@@ -229,6 +251,7 @@ files get the icon. Without `--icon` they show PyInstaller's standard icon.
 | `--model parakeet-v3-int8` | Puts this model inside the app, so it works offline from the first start. Repeat for more models. See `uv run autt setup --list` for the IDs. Adds the model's size (Parakeet V3: 671 MB). |
 | `--with-openai-whisper` | Includes the openai-whisper engine and torch (about 627 MB more). Needed for `--model openai-whisper-*`. |
 | `--out .\Exports` | Builds into `Exports\AUTT` instead of `Builds\AUTT`. Relative paths start at the terminal's current folder. |
+| `--rebuild` | Deletes the previous build first. `uv run autt --rebuild` does this for you. |
 | `--yes` / `-y` | Does not ask before downloading a model that is not on this PC yet. |
 
 Everything together, a Parakeet app with your icon:

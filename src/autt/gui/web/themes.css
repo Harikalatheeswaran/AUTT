@@ -19,6 +19,8 @@
   --stop-glyph: #14171C;
   --danger: #B3261E;
   --ok: #12703F;
+  --mic: #00687A;
+  --speaker: #8A4B00;
   --focus: #1747C9;
   --toast-bg: #14171C;
   --toast-text: #F4F6F8;
@@ -45,6 +47,8 @@
   --stop-glyph: #000000;
   --danger: #FF6B5E;
   --ok: #3DDC84;
+  --mic: #4DD0E1;
+  --speaker: #FFB74D;
   --focus: #7FA7FF;
   --toast-bg: #EDEDED;
   --toast-text: #000000;
@@ -72,6 +76,8 @@
   --stop-glyph: #0D0A12;
   --danger: #FF5C77;
   --ok: #39FF14;
+  --mic: #00E5FF;
+  --speaker: #FFB300;
   --focus: #39FF14;
   --toast-bg: #39FF14;
   --toast-text: #0D0A12;

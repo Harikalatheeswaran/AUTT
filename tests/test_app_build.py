@@ -212,6 +212,67 @@ def test_a_failed_dependency_preparation_never_starts_pyinstaller(isolated, monk
     assert lines[-1] == "Build dependencies could not be prepared (uv exit code 7)."
 
 
+def previous_build(out_dir: Path) -> Path:
+    app = out_dir / "AUTT"
+    (app / "_internal").mkdir(parents=True)
+    (app / "AUTT.exe").write_bytes(b"old")
+    (app / "_internal" / "stale.dll").write_bytes(b"old")
+    (out_dir / ".work").mkdir()
+    (out_dir / "notes.txt").write_text("mine", encoding="utf-8")
+    return app
+
+
+def test_rebuild_deletes_the_previous_build_before_packing_and_nothing_else(isolated):
+    out_dir, pyinstaller = isolated / "out", FakePyInstaller()
+    app = previous_build(out_dir)
+    left_when_packing = []
+
+    def run(command, **kwargs):
+        left_when_packing.extend(sorted(item.name for item in out_dir.iterdir()))
+        return pyinstaller(command, **kwargs)
+
+    assert app_build.main(["--rebuild", "--out", str(out_dir)], out=lambda line: None, run=run) == 0
+    assert left_when_packing == ["notes.txt"]
+    assert (app / "AUTT.exe").stat().st_size == 1000 and not (app / "_internal" / "stale.dll").exists()
+
+
+def test_rebuild_works_when_there_is_no_previous_build(isolated):
+    assert app_build.main(["--rebuild", "--out", str(isolated / "out")], out=lambda line: None, run=FakePyInstaller()) == 0
+    assert (isolated / "out" / "AUTT" / "AUTT.exe").is_file()
+
+
+def test_rebuild_keeps_the_previous_build_when_the_new_one_cannot_start(isolated):
+    app, pyinstaller = previous_build(isolated / "out"), FakePyInstaller()
+
+    code = app_build.main(["--rebuild", "--model", "faster-whisper-base", "--out", str(isolated / "out")],
+                          out=lambda line: None, ask=lambda prompt: "n", run=pyinstaller)
+
+    assert code == 1 and pyinstaller.calls == []
+    assert (app / "AUTT.exe").read_bytes() == b"old" and (app / "_internal" / "stale.dll").exists()
+
+
+def test_rebuild_deletes_nothing_while_the_previous_app_is_in_use(isolated):
+    app, pyinstaller, lines = previous_build(isolated / "out"), FakePyInstaller(), []
+
+    with (app / "AUTT.exe").open("rb"):  # Windows locks the files of a running program in the same way
+        code = app_build.main(["--rebuild", "--out", str(isolated / "out")], out=lines.append, run=pyinstaller)
+
+    assert code == 1 and pyinstaller.calls == []
+    assert "Close AUTT.exe and autt-cli.exe" in lines[-1]
+    assert (app / "AUTT.exe").exists() and (app / "_internal" / "stale.dll").exists()
+
+
+def test_rebuild_refuses_to_delete_a_folder_that_is_not_an_autt_build(isolated):
+    source = isolated / "projects" / "AUTT"  # --out pointed at the parent of a source folder that is called AUTT
+    source.mkdir(parents=True)
+    (source / "pyproject.toml").write_text("mine", encoding="utf-8")
+    pyinstaller, lines = FakePyInstaller(), []
+
+    assert app_build.main(["--rebuild", "--out", str(source.parent)], out=lines.append, run=pyinstaller) == 2
+    assert pyinstaller.calls == [] and (source / "pyproject.toml").exists()
+    assert "does not look like an AUTT build" in lines[-1]
+
+
 def test_the_build_script_runs_from_a_plain_python():
     result = subprocess.run([sys.executable, str(REPO / "scripts" / "build.py"), "--help"],
                             capture_output=True, text=True, encoding="utf-8", timeout=60)

@@ -4,6 +4,7 @@
 
 - [v2.1 - Silence detection and live streaming](#change-v2-1)
 - [v3.0.0 - Desktop window and live transcription](#change-v3-0-0)
+- [Unreleased](#change-unreleased)
 
 Entries are listed oldest first.
 
@@ -87,3 +88,20 @@ Entries are listed oldest first.
 - Windows is supported for now; Linux and Termux are deferred.
 - Ideas for later include a global hotkey, auto-paste, an overlay, a system tray,
   history, custom vocabulary and filler-word removal.
+
+---
+---
+---
+
+<a id="change-unreleased"></a>
+# Unreleased
+
+**Author:** Hari
+
+### Added
+
+- A **Clear** button above the transcript empties the text before a new recording, with an
+  **Undo** for a few seconds. The recorded audio is kept, so it can still be saved.
+- `uv run autt --rebuild` deletes the previous standalone app in `Builds\AUTT`, if there is one, and
+  builds a new one. It takes the same options as `scripts\build.py`.
+- In the Input list, the Microphones and Speakers headings have their own colours in every theme.

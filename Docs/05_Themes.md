@@ -31,7 +31,7 @@ only those variables.
    `background: var(--go);`. Change the value, and every rule that uses the name changes with it.
 3. **A theme** in [themes.css](../src/autt/gui/web/themes.css) is one block per name:
    `:root[data-theme="dark"] { --bg: #000000; --text: #EDEDED; ... }`. All three blocks define the same
-   22 names; a test fails if one theme misses a name.
+   24 names; a test fails if one theme misses a name.
 4. **Switching** is one line in [app.js](../src/autt/gui/web/app.js):
    `document.documentElement.dataset.theme = name;`. The drop-down then calls Python's `set_theme(name)` so
    the choice is saved in `settings.json` ([06](06_Models_and_Setup.md) shows where).
@@ -60,6 +60,7 @@ These are the definitions in [WCAG 2.2](https://www.w3.org/TR/WCAG22/#dfn-contra
 |---|---|---|
 | Text, muted, draft (grey), danger and ok colours on all three surfaces | 4.5:1 | WCAG level AA for normal text |
 | Button text on accent; toast text on toast background | 4.5:1 | Same |
+| Microphones and Speakers headings (`--mic`, `--speaker`) on the Input list | 4.5:1 | Same |
 | Play/Stop symbol on the green/red button; focus ring on the background | 3:1 | WCAG minimum for graphics and controls |
 
 A further test requires the Light and Dark Play/Stop colours to be at least 25 % more luminous than the
@@ -70,6 +71,8 @@ version 2 colours, after the owner asked for brighter buttons.
 - Play is a **triangle**, Stop is a **square**: the symbol's shape changes (a CSS `clip-path` animation),
   not only its colour. The button's `aria-label` changes from "Start recording" to "Stop recording".
 - Draft text is grey **and italic**, so it differs from final text even for a reader who cannot see grey.
+- In the Input list the Microphones heading is cyan and the Speakers heading is amber, but each heading also
+  says its name. Green and red were avoided because they already mean Play and Stop.
 - The mode badge says "Offline" or "Online: audio leaves this PC" in words.
 
 ## The three themes

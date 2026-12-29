@@ -50,6 +50,7 @@ def test_every_theme_is_readable(theme):
     for fg, bg, minimum in (
         [(text, surface, 4.5) for text in TEXT for surface in SURFACES]
         + [("on-accent", "accent", 4.5), ("toast-text", "toast-bg", 4.5)]
+        + [("mic", "surface", 4.5), ("speaker", "surface", 4.5)]  # the headings in the Input list
         + [("go-glyph", "go", 3.0), ("stop-glyph", "stop", 3.0), ("focus", "bg", 3.0)]
     ):
         ratio = contrast(tokens[fg], tokens[bg])

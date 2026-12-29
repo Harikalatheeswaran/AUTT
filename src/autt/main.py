@@ -51,6 +51,9 @@ def _positive_seconds(value: str) -> int:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="AUTT: offline-first audio transcription.")
     parser.add_argument("--cli", action="store_true", help="Run the Rich terminal interface instead of the GUI.")
+    parser.add_argument("--rebuild", action="store_true",
+                        help="Delete the previous standalone app in Builds and build a new one, then exit. "
+                             "Takes the build options; see them with --rebuild --help.")
     parser.add_argument(
         "--engine",
         type=registry.resolve_name,
@@ -263,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     # Offline by default: only an action the user approved (a model download, the online engine) may connect.
     offline.enforce()
     arguments = sys.argv[1:] if argv is None else argv
-    if windowed and (arguments[:1] in (["setup"], ["doctor"]) or "--cli" in arguments):
+    if windowed and (arguments[:1] in (["setup"], ["doctor"]) or "--cli" in arguments or "--rebuild" in arguments):
         message_box("AUTT.exe only opens the window. For the terminal interface, setup and doctor, "
                     "run autt-cli.exe from the same folder in a terminal.")
         return 2
@@ -273,6 +276,10 @@ def main(argv: list[str] | None = None) -> int:
         return setup_cmd.run(arguments[1:])
     if arguments and arguments[0] == "doctor":
         return doctor.run(arguments[1:])
+    if "--rebuild" in arguments:
+        from . import app_build
+
+        return app_build.main(["--rebuild", "--prepare", *(a for a in arguments if a not in ("--rebuild", "--"))])
     args = parse_args(arguments)
     if _is_cli_exe():
         args.cli = True

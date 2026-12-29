@@ -2,6 +2,7 @@
 
     uv run --group build python scripts\\build.py [--model ID ...] [--with-openai-whisper] [--icon FILE]
 
+(or ``uv run autt --rebuild [same options]``, which deletes the previous build first)
 makes ``Builds\\AUTT\\`` with two programs that share one folder of libraries:
 
 * ``AUTT.exe``: the window (no console).
@@ -37,6 +38,7 @@ from . import models, offline, paths
 
 OUT_DIR_NAME = "Builds"
 APP_FOLDER = "AUTT"
+WORK_FOLDER = ".work"
 INFO_FILE = "build-info.json"
 ICON_TYPES = (".ico", ".png", ".jpg", ".jpeg")
 WHISPER_EXTRA = "whisper-legacy"
@@ -174,6 +176,22 @@ def folder_bytes(folder: Path) -> int:
     return sum(item.stat().st_size for item in folder.rglob("*") if item.is_file())
 
 
+def is_build(folder: Path) -> bool:
+    """True for a folder an AUTT build made (even one that stopped halfway), or an empty one."""
+    return not any(folder.iterdir()) or any((folder / name).exists() for name in ("AUTT.exe", "_internal", INFO_FILE))
+
+
+def delete_previous(options: BuildOptions) -> None:
+    """Delete the last build and PyInstaller's work folder. Raises OSError, with the build intact, if it is in use."""
+    app, work = app_dir(options), out_dir(options) / WORK_FOLDER
+    if app.is_dir():
+        doomed = app.with_name(f".{APP_FOLDER}-deleting")
+        shutil.rmtree(doomed, ignore_errors=True)  # left over if an earlier delete was interrupted
+        app.rename(doomed)  # Windows refuses this while a file inside is in use, so it is all or nothing
+        shutil.rmtree(doomed)
+    shutil.rmtree(work, ignore_errors=True)
+
+
 def uv_command(options: BuildOptions, uv: str = "uv") -> list[str]:
     """Start without syncing; the script prepares dependencies without reinstalling the running app."""
     root = paths.project_root()
@@ -228,6 +246,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--icon", type=Path, help="Picture for the app icon: .ico, .png, .jpg or .jpeg.")
     parser.add_argument("--out", type=Path, help="Folder to build into (default: Builds in the AUTT folder).")
     parser.add_argument("--yes", "-y", action="store_true", help="Do not ask before downloading models.")
+    parser.add_argument("--rebuild", action="store_true",
+                        help="Delete the previous build first, if there is one, then build a new one.")
     parser.add_argument("--prepare", action="store_true",
                         help="Install build dependencies with uv without reinstalling the running AUTT app.")
     return parser
@@ -259,6 +279,10 @@ def main(
     if reason:
         out(reason)
         return 1
+    previous = app_dir(options)
+    if args.rebuild and previous.is_dir() and not is_build(previous):
+        out(f"{previous} does not look like an AUTT build, so it was not deleted. Choose another --out folder.")
+        return 2
     started = clock()
     root = paths.project_root()
     if args.prepare:
@@ -321,6 +345,16 @@ def main(
                 out(str(exc))
                 return 1
 
+    if args.rebuild:  # only now, so a build that cannot start never costs you the old one
+        if app.is_dir():
+            out(f"Deleting the previous build in {app}...")
+        try:
+            delete_previous(options)
+        except OSError as exc:
+            out(f"The previous build could not be deleted ({exc.strerror or exc}). Close AUTT.exe and autt-cli.exe from {app}, "
+                "then try again.")
+            return 1
+
     out("Step 2 of 3: packing Python, AUTT and its libraries with PyInstaller. This takes a minute or two...")
     env = dict(os.environ)
     env["AUTT_BUILD_OPTIONS"] = json.dumps({
@@ -329,7 +363,7 @@ def main(
     })
     result = run(
         [sys.executable, "-m", "PyInstaller", str(root / "scripts" / "autt.spec"), "--noconfirm",
-         "--distpath", str(target), "--workpath", str(target / ".work"), "--log-level", "ERROR"],
+         "--distpath", str(target), "--workpath", str(target / WORK_FOLDER), "--log-level", "ERROR"],
         env=env, cwd=str(root),
     )
     if result.returncode != 0:
